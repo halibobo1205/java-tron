@@ -14,7 +14,8 @@ import picocli.CommandLine;
         DbLite.class,
         DbCopy.class,
         DbBackfillBloom.class,
-        DbRoot.class
+        DbRoot.class,
+        DbCheckSum.class,
     },
     commandListHeading = "%nCommands:%n%nThe most commonly used db commands are:%n"
 )

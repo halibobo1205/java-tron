@@ -22,7 +22,9 @@ public interface DBInterface extends Closeable {
    * <p>Example of correct usage:
    * <pre>{@code
    * try (DBIterator iterator = db.iterator()) {
-   *  // do something
+   *   while (iterator.hasNext()) {
+   *     // ... process entry
+   *   }
    * }
    * }</pre>
    *
