@@ -20,6 +20,7 @@ import org.tron.common.TestConstants;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ForkController;
 import org.tron.core.Constant;
+import org.tron.core.WitnessSupportHelper;
 import org.tron.core.capsule.BytesCapsule;
 import org.tron.core.capsule.ProposalCapsule;
 import org.tron.core.config.Parameter;
@@ -43,6 +44,8 @@ public class ProposalUtilTest extends BaseTest {
   private DynamicPropertiesStore dynamicPropertiesStore;
 
   ForkController forkUtils = ForkController.instance();
+
+  private WitnessSupportHelper witnessSupport;
 
   /**
    * Init .
@@ -354,11 +357,11 @@ public class ProposalUtilTest extends BaseTest {
 
     testAllowStrictEcdsaValidationProposal();
 
-    // Both proposals share the version-40 gate; restore its pre-activation voting state.
-    dynamicPropertiesStore.statsByVersion(ForkBlockVersionEnum.VERSION_4_8_3.getValue(),
-        new byte[27]);
+    // Both proposals share the version-40 gate; restore its pre-activation state.
+    deactivateWitnessSupport();
     testCloseExchangeProposal();
     testAllowOptimizeTvmStorageKeyProposal();
+    deactivateWitnessSupport();
 
     forkUtils.getManager().getDynamicPropertiesStore()
         .statsByVersion(ForkBlockVersionEnum.ENERGY_LIMIT.getValue(), stats);
@@ -1026,6 +1029,12 @@ public class ProposalUtilTest extends BaseTest {
   }
 
   private void activateFork(ForkBlockVersionEnum forkVersion) {
+    if (forkVersion.getValue() >= ForkController.HARD_FORK_RULE_CHANGE_VERSION) {
+      if (witnessSupport == null) {
+        witnessSupport = WitnessSupportHelper.activate(chainBaseManager, forkVersion);
+      }
+      return;
+    }
     byte[] stats = new byte[27];
     Arrays.fill(stats, (byte) 1);
     forkUtils.getManager().getDynamicPropertiesStore()
@@ -1037,6 +1046,13 @@ public class ProposalUtilTest extends BaseTest {
             * maintenanceTimeInterval;
     forkUtils.getManager().getDynamicPropertiesStore()
         .saveLatestBlockHeaderTimestamp(hardForkTime + 1);
+  }
+
+  private void deactivateWitnessSupport() {
+    if (witnessSupport != null) {
+      witnessSupport.restore();
+      witnessSupport = null;
+    }
   }
 
   @Test
