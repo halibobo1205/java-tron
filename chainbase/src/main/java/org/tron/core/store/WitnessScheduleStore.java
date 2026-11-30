@@ -64,6 +64,10 @@ public class WitnessScheduleStore extends TronStoreWithRevoking<BytesCapsule> {
     return getData(ACTIVE_WITNESSES);
   }
 
+  public boolean hasActiveWitnesses() {
+    return revokingDB.getUnchecked(ACTIVE_WITNESSES) != null;
+  }
+
   public void saveCurrentShuffledWitnesses(List<ByteString> witnessesAddressList) {
     saveData(CURRENT_SHUFFLED_WITNESSES, witnessesAddressList);
   }

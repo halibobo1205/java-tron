@@ -2,13 +2,18 @@ package org.tron.core;
 
 import com.google.protobuf.ByteString;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.Assert;
 import org.junit.Test;
 import org.tron.common.BaseMethodTest;
+import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ForkController;
 import org.tron.core.capsule.BlockCapsule;
+import org.tron.core.capsule.BlockCapsule.BlockId;
 import org.tron.core.config.Parameter;
+import org.tron.core.config.Parameter.ForkBlockVersionEnum;
+import org.tron.core.db2.ISession;
 import org.tron.core.store.DynamicPropertiesStore;
 import org.tron.protos.Protocol;
 
@@ -16,6 +21,9 @@ public class ForkControllerTest extends BaseMethodTest {
   private static DynamicPropertiesStore dynamicPropertiesStore;
   private static final ForkController forkController = ForkController.instance();
   private static long ENERGY_LIMIT_BLOCK_NUM = 4727890L;
+  private static final ForkBlockVersionEnum TALLY =
+      ForkBlockVersionEnum.getForkBlockVersionEnum(ForkController.MIN_WITNESS_TALLY_VERSION);
+  private static final int V40 = TALLY.getValue();
 
   @Override
   protected void afterInit() {
@@ -207,6 +215,339 @@ public class ForkControllerTest extends BaseMethodTest {
     bytes = dynamicPropertiesStore
         .statsByVersion(Parameter.ForkBlockVersionEnum.VERSION_4_5.getValue());
     Assert.assertEquals(getSum(bytes), 4);
+  }
+
+  @Test
+  public void testWitnessTallyCountsLatestBlocksInWindow() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    List<ByteString> witnesses = helper.activeWitnesses(27);
+    helper.passHardForkTime(TALLY);
+    for (int i = 0; i < 21; i++) {
+      helper.produce(witnesses.get(i), V40);
+    }
+    helper.produce(witnesses.get(21), V40 - 1);
+    Assert.assertFalse(forkController.pass(V40));
+
+    helper.produce(witnesses.get(22), V40 + 1);
+    Assert.assertTrue(forkController.pass(V40));
+
+    long oldest = chainBaseManager.getWitnessStore().get(witnesses.get(0).toByteArray())
+        .getLatestBlockNum();
+    helper.advanceHead(oldest + ForkController.WITNESS_TALLY_ROUNDS * 27L
+        - dynamicPropertiesStore.getLatestBlockHeaderNumber());
+    Assert.assertTrue(forkController.pass(V40));
+    helper.advanceHead(1);
+    Assert.assertFalse(forkController.pass(V40));
+  }
+
+  @Test
+  public void testWitnessTallyWindowIsFrozen() {
+    Assert.assertEquals("consensus constant of VERSION_4_8_3", 3,
+        ForkController.WITNESS_TALLY_ROUNDS);
+  }
+
+  @Test
+  public void testWitnessTallyWindowScalesWithActiveCount() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    List<ByteString> witnesses = helper.activeWitnesses(5);
+    helper.passHardForkTime(TALLY);
+    for (int i = 0; i < 5; i++) {
+      helper.produce(witnesses.get(i), i < 4 ? V40 : V40 - 1);
+    }
+    Assert.assertTrue(forkController.pass(V40));
+
+    long oldest = chainBaseManager.getWitnessStore().get(witnesses.get(0).toByteArray())
+        .getLatestBlockNum();
+    helper.advanceHead(oldest + ForkController.WITNESS_TALLY_ROUNDS * 5L
+        - dynamicPropertiesStore.getLatestBlockHeaderNumber());
+    Assert.assertTrue(forkController.pass(V40));
+    helper.advanceHead(1);
+    Assert.assertFalse(forkController.pass(V40));
+  }
+
+  @Test
+  public void testWitnessTallyNeedsKnownVersionAndHardForkTime() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    for (ByteString witness : helper.activeWitnesses(27)) {
+      helper.produce(witness, V40 + 1);
+    }
+    dynamicPropertiesStore.saveLatestBlockHeaderTimestamp(
+        WitnessTallyHelper.hardForkTime(chainBaseManager, TALLY)
+            - 1);
+    Assert.assertFalse(forkController.pass(V40));
+
+    helper.passHardForkTime(TALLY);
+    Assert.assertTrue(forkController.pass(V40));
+    Assert.assertFalse(forkController.pass(V40 + 1));
+  }
+
+  @Test
+  public void testWitnessTallyIgnoresSlotStats() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    List<ByteString> witnesses = helper.activeWitnesses(27);
+    helper.passHardForkTime(TALLY);
+    byte[] stale = new byte[27];
+    Arrays.fill(stale, (byte) 1);
+    stale[0] = 0;
+    dynamicPropertiesStore.statsByVersion(V40, stale);
+    dynamicPropertiesStore.saveLatestVersion(ForkBlockVersionEnum.VERSION_4_8_2_2.getValue());
+    Assert.assertFalse(forkController.pass(V40));
+
+    forkController.update(helper.produce(witnesses.get(0), V40));
+    forkController.update(helper.produce(witnesses.get(1), V40 - 1));
+    forkController.reset();
+    Assert.assertArrayEquals(stale, dynamicPropertiesStore.statsByVersion(V40));
+    Assert.assertFalse(forkController.pass(V40));
+  }
+
+  @Test
+  public void testWitnessTallyNeedsActiveWitnesses() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    helper.passHardForkTime(TALLY);
+    chainBaseManager.getWitnessScheduleStore().delete("active_witnesses".getBytes());
+    Assert.assertFalse(chainBaseManager.getWitnessScheduleStore().hasActiveWitnesses());
+    Assert.assertFalse(forkController.pass(V40));
+    forkController.update(getBlock(1, TALLY));
+
+    chainBaseManager.getWitnessScheduleStore().saveActiveWitnesses(new ArrayList<>());
+    Assert.assertTrue(chainBaseManager.getWitnessScheduleStore().hasActiveWitnesses());
+    Assert.assertFalse(forkController.pass(V40));
+  }
+
+  @Test
+  public void testWitnessTallySkipsBlockNotYetStored() {
+    WitnessTallyHelper helper = activateWithUpgraded(22);
+    Assert.assertTrue(forkController.pass(V40));
+
+    helper.setLatestBlockNum(WitnessTallyHelper.address(0),
+        dynamicPropertiesStore.getLatestBlockHeaderNumber() + 1);
+    Assert.assertFalse(forkController.pass(V40));
+  }
+
+  @Test
+  public void testWitnessTallySkipsUnreadableBlock() {
+    WitnessTallyHelper helper = activateWithUpgraded(21);
+    // a block no tally has read, so its version is not cached
+    dynamicPropertiesStore.saveLatestBlockHeaderTimestamp(
+        dynamicPropertiesStore.getLatestBlockHeaderTimestamp() + 7_919);
+    BlockCapsule block = helper.produce(WitnessTallyHelper.address(21), V40);
+    chainBaseManager.getBlockStore().delete(block.getBlockId().getBytes());
+    Assert.assertFalse(forkController.pass(V40));
+
+    helper.store(block);
+    Assert.assertTrue(forkController.pass(V40));
+
+    chainBaseManager.getBlockIndexStore().delete(ByteArray.fromLong(block.getNum()));
+    Assert.assertFalse(forkController.pass(V40));
+  }
+
+  @Test
+  public void testWitnessTallyCachesVersionByBlockId() throws Exception {
+    WitnessTallyHelper helper = activateWithUpgraded(21);
+    Assert.assertFalse(forkController.pass(V40));
+    // before the hard-fork time update() does not tally, so only its own put caches the block
+    long time = dynamicPropertiesStore.getLatestBlockHeaderTimestamp();
+    dynamicPropertiesStore.saveLatestBlockHeaderTimestamp(time - 1);
+    BlockCapsule block = helper.produce(WitnessTallyHelper.address(21), V40);
+    forkController.update(block);
+    chainBaseManager.getBlockStore().delete(block.getBlockId().getBytes());
+    dynamicPropertiesStore.saveLatestBlockHeaderTimestamp(time);
+    Assert.assertTrue(forkController.pass(V40));
+
+    long num = latestBlockNum(0);
+    BlockId id = chainBaseManager.getBlockIndexStore().get(num);
+    chainBaseManager.getBlockStore().delete(id.getBytes());
+    Assert.assertTrue(forkController.pass(V40));
+  }
+
+  @Test
+  public void testWitnessTallyFollowsBlockIndex() {
+    WitnessTallyHelper helper = activateWithUpgraded(22);
+    long num = latestBlockNum(0);
+    ByteString witness = WitnessTallyHelper.address(0);
+    BlockCapsule upgraded = helper.block(num, witness, V40);
+    BlockCapsule other = helper.block(num, witness, V40 - 1);
+
+    helper.store(other);
+    Assert.assertFalse(forkController.pass(V40));
+    helper.store(upgraded);
+    Assert.assertTrue(forkController.pass(V40));
+  }
+
+  @Test
+  public void testUpdateRecordsLatestVersionByWitnessTally() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    List<ByteString> witnesses = helper.activeWitnesses(27);
+    helper.passHardForkTime(TALLY);
+    int lower = ForkBlockVersionEnum.VERSION_4_8_2_2.getValue();
+    dynamicPropertiesStore.statsByVersion(lower, new byte[27]);
+    dynamicPropertiesStore.saveLatestVersion(V40 - 1);
+    for (int i = 0; i < 21; i++) {
+      forkController.update(helper.produce(witnesses.get(i), V40));
+    }
+    Assert.assertEquals(V40 - 1, dynamicPropertiesStore.getLatestVersion());
+    Assert.assertFalse(forkController.pass(lower));
+
+    forkController.update(helper.produce(witnesses.get(21), V40));
+    Assert.assertEquals(V40, dynamicPropertiesStore.getLatestVersion());
+    Assert.assertTrue(forkController.pass(lower));
+  }
+
+  @Test
+  public void testUpdateRecordsLatestVersionOnMaintenanceBlock() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    List<ByteString> witnesses = helper.activeWitnesses(28);
+    helper.passHardForkTime(TALLY);
+    dynamicPropertiesStore.saveLatestVersion(V40 - 1);
+    for (int i = 0; i < 22; i++) {
+      helper.produce(witnesses.get(i), V40);
+    }
+    chainBaseManager.getWitnessScheduleStore().saveActiveWitnesses(witnesses.subList(1, 28));
+    dynamicPropertiesStore.saveStateFlag(1);
+    forkController.update(helper.produce(witnesses.get(27), V40 - 1));
+    Assert.assertEquals(V40 - 1, dynamicPropertiesStore.getLatestVersion());
+    Assert.assertFalse(forkController.pass(V40));
+
+    chainBaseManager.getWitnessScheduleStore().saveActiveWitnesses(witnesses.subList(0, 27));
+    dynamicPropertiesStore.saveStateFlag(0);
+    forkController.update(helper.produce(witnesses.get(26), V40 - 1));
+    Assert.assertEquals(V40 - 1, dynamicPropertiesStore.getLatestVersion());
+    Assert.assertTrue(forkController.pass(V40));
+
+    dynamicPropertiesStore.saveStateFlag(1);
+    forkController.update(helper.produce(witnesses.get(25), V40 - 1));
+    Assert.assertEquals(V40, dynamicPropertiesStore.getLatestVersion());
+  }
+
+  @Test
+  public void testInitLeavesWitnessTalliedVersionToUpdate() {
+    activateWithUpgraded(27);
+    byte[] passed = new byte[27];
+    Arrays.fill(passed, (byte) 1);
+    dynamicPropertiesStore.statsByVersion(V40 - 1, passed);
+    dynamicPropertiesStore.saveLatestVersion(0);
+    Assert.assertTrue(forkController.pass(V40));
+
+    forkController.init(chainBaseManager);
+    Assert.assertEquals(V40 - 1, dynamicPropertiesStore.getLatestVersion());
+  }
+
+  @Test
+  public void testWitnessTallyIsNotMonotonic() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    List<ByteString> witnesses = helper.activeWitnesses(27);
+    helper.passHardForkTime(TALLY);
+    dynamicPropertiesStore.saveLatestVersion(V40 - 1);
+    for (int i = 0; i < 22; i++) {
+      forkController.update(helper.produce(witnesses.get(i), V40));
+    }
+    Assert.assertEquals(V40, dynamicPropertiesStore.getLatestVersion());
+
+    forkController.update(helper.produce(witnesses.get(0), V40 - 1));
+    Assert.assertFalse(forkController.pass(V40));
+    Assert.assertEquals(V40, dynamicPropertiesStore.getLatestVersion());
+  }
+
+  @Test
+  public void testRecordedLatestVersionIsRevokedWithBlock() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    List<ByteString> witnesses = helper.activeWitnesses(27);
+    helper.passHardForkTime(TALLY);
+    dynamicPropertiesStore.saveLatestVersion(V40 - 1);
+    for (int i = 0; i < 21; i++) {
+      forkController.update(helper.produce(witnesses.get(i), V40));
+    }
+    dbManager.getRevokingStore().enable();
+    try (ISession ignored = dbManager.getRevokingStore().buildSession()) {
+      forkController.update(helper.produce(witnesses.get(21), V40));
+      Assert.assertEquals(V40, dynamicPropertiesStore.getLatestVersion());
+    }
+    Assert.assertEquals(V40 - 1, dynamicPropertiesStore.getLatestVersion());
+    Assert.assertFalse(forkController.pass(V40));
+  }
+
+  @Test
+  public void testWitnessTallyThresholdIsInclusive() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    List<ByteString> witnesses = helper.activeWitnesses(5);
+    helper.passHardForkTime(TALLY);
+    for (int i = 0; i < 5; i++) {
+      helper.produce(witnesses.get(i), i < 3 ? V40 : V40 - 1);
+    }
+    Assert.assertFalse(forkController.pass(V40));
+    helper.produce(witnesses.get(3), V40);
+    Assert.assertTrue(forkController.pass(V40));
+  }
+
+  @Test
+  public void testUpdateWaitsForHardForkTime() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    List<ByteString> witnesses = helper.activeWitnesses(27);
+    dynamicPropertiesStore.saveLatestVersion(V40 - 1);
+    dynamicPropertiesStore.saveLatestBlockHeaderTimestamp(
+        WitnessTallyHelper.hardForkTime(chainBaseManager, TALLY)
+            - 1);
+    for (int i = 0; i < 22; i++) {
+      forkController.update(helper.produce(witnesses.get(i), V40));
+    }
+    Assert.assertEquals(V40 - 1, dynamicPropertiesStore.getLatestVersion());
+    Assert.assertFalse(forkController.pass(V40));
+  }
+
+  @Test
+  public void testUpdateNeverRecordsUnknownVersion() {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    List<ByteString> witnesses = helper.activeWitnesses(27);
+    helper.passHardForkTime(TALLY);
+    dynamicPropertiesStore.saveLatestVersion(V40 - 1);
+    for (ByteString witness : witnesses) {
+      forkController.update(helper.produce(witness, V40 + 1));
+    }
+    Assert.assertEquals(V40, dynamicPropertiesStore.getLatestVersion());
+    Assert.assertTrue(forkController.pass(V40));
+    Assert.assertFalse(forkController.pass(V40 + 1));
+    Assert.assertNull(dynamicPropertiesStore.statsByVersion(V40 + 1));
+  }
+
+  @Test
+  public void testPassAboveTallyVersionFollowsLatestVersion() {
+    activateWithUpgraded(27);
+    Assert.assertTrue(forkController.pass(V40));
+    Assert.assertFalse(forkController.pass(V40 + 1));
+
+    dynamicPropertiesStore.saveLatestVersion(V40 + 1);
+    Assert.assertTrue(forkController.pass(V40 + 1));
+    Assert.assertFalse(forkController.pass(V40 + 2));
+    chainBaseManager.getWitnessScheduleStore().delete("active_witnesses".getBytes());
+    Assert.assertFalse(forkController.pass(V40));
+    Assert.assertTrue(forkController.pass(V40 + 1));
+  }
+
+  @Test
+  public void testWitnessTallyIgnoresLatestBlockAboveHead() {
+    WitnessTallyHelper helper = activateWithUpgraded(21);
+    Assert.assertFalse(forkController.pass(V40));
+
+    ByteString witness = WitnessTallyHelper.address(21);
+    long above = dynamicPropertiesStore.getLatestBlockHeaderNumber() + 1;
+    helper.store(helper.block(above, witness, V40));
+    helper.setLatestBlockNum(witness, above);
+    Assert.assertFalse(forkController.pass(V40));
+  }
+
+  private WitnessTallyHelper activateWithUpgraded(int upgraded) {
+    WitnessTallyHelper helper = WitnessTallyHelper.on(chainBaseManager);
+    List<ByteString> witnesses = helper.activeWitnesses(27);
+    helper.passHardForkTime(TALLY);
+    for (int i = 0; i < 27; i++) {
+      helper.produce(witnesses.get(i), i < upgraded ? V40 : V40 - 1);
+    }
+    return helper;
+  }
+
+  private long latestBlockNum(int witness) {
+    return chainBaseManager.getWitnessStore()
+        .get(WitnessTallyHelper.address(witness).toByteArray()).getLatestBlockNum();
   }
 
   private BlockCapsule getBlock(int i, Parameter.ForkBlockVersionEnum versionEnum) {
