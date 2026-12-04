@@ -3,11 +3,17 @@ package org.tron.common.utils;
 import static org.tron.common.math.Maths.ceil;
 import static org.tron.common.utils.StringUtil.encode58Check;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Streams;
 import com.google.protobuf.ByteString;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -18,12 +24,38 @@ import org.apache.commons.lang3.StringUtils;
 import org.tron.common.parameter.CommonParameter;
 import org.tron.core.ChainBaseManager;
 import org.tron.core.capsule.BlockCapsule;
+import org.tron.core.capsule.BlockCapsule.BlockId;
+import org.tron.core.capsule.WitnessCapsule;
 import org.tron.core.config.Parameter.ForkBlockVersionConsts;
 import org.tron.core.config.Parameter.ForkBlockVersionEnum;
+import org.tron.core.exception.BadItemException;
+import org.tron.core.exception.ItemNotFoundException;
 import org.tron.core.store.DynamicPropertiesStore;
+import org.tron.core.store.WitnessScheduleStore;
 
 @Slf4j(topic = "utils")
 public class ForkController {
+
+  public static final int MIN_WITNESS_TALLY_VERSION =
+      ForkBlockVersionEnum.VERSION_4_8_3.getValue();
+  // A witness counts only if its latest block is within this many rounds of the active list.
+  // Assumes maintenance intervals much longer than a round (mainnet 6 h), so an online witness
+  // never waits more than about two rounds for its slot.
+  // Frozen for VERSION_4_8_3; a later version needing another window must pick it by version.
+  public static final int WITNESS_TALLY_ROUNDS = 3;
+  private static final List<ForkBlockVersionEnum> WITNESS_TALLY_VERSIONS =
+      Arrays.stream(ForkBlockVersionEnum.values())
+          .filter(v -> v.getValue() >= MIN_WITNESS_TALLY_VERSION)
+          .sorted(Comparator.comparingInt(ForkBlockVersionEnum::getValue).reversed())
+          .collect(Collectors.toList());
+  private static final List<ForkBlockVersionEnum> SLOT_STATS_VERSIONS =
+      Arrays.stream(ForkBlockVersionEnum.values())
+          .filter(v -> v.getValue() < MIN_WITNESS_TALLY_VERSION)
+          .collect(Collectors.toList());
+
+  // A block ID hashes the header that holds the version, so an entry never goes stale.
+  private static final Cache<BlockId, Integer> BLOCK_VERSIONS =
+      CacheBuilder.newBuilder().maximumSize(1_024).build();
 
   private static final byte VERSION_DOWNGRADE = (byte) 0;
   private static final byte VERSION_UPGRADE = (byte) 1;
@@ -35,14 +67,17 @@ public class ForkController {
   }
 
   @Getter
-  private ChainBaseManager manager;
+  private volatile ChainBaseManager manager;
+
+  // touched only by update()
+  private final Map<Integer, Integer> loggedTally = new HashMap<>();
 
   public void init(ChainBaseManager manager) {
     this.manager = manager;
     DynamicPropertiesStore store = manager.getDynamicPropertiesStore();
     int latestVersion = store.getLatestVersion();
     if (latestVersion == 0) {
-      for (ForkBlockVersionEnum version : ForkBlockVersionEnum.values()) {
+      for (ForkBlockVersionEnum version : SLOT_STATS_VERSIONS) {
         int v = version.getValue();
         if (pass(v) && latestVersion < v) {
           latestVersion = v;
@@ -56,10 +91,35 @@ public class ForkController {
     return pass(forkBlockVersionEnum.getValue());
   }
 
-  public synchronized boolean pass(int version) {
+  /**
+   * Whether fork {@code version} has passed on the current chain.
+   * <ul>
+   *   <li>Below {@link #MIN_WITNESS_TALLY_VERSION}: per-slot stats, latched once passed.</li>
+   *   <li>{@link #MIN_WITNESS_TALLY_VERSION}: the current tally of the active witnesses' latest
+   *   blocks, which turns false again when the tally drops. Many nodes still ran a release that
+   *   did not tally it when its blocks appeared, so the latest version does not reach it at the
+   *   same height everywhere; gate only proposal creation on it.</li>
+   *   <li>Above: the latest version recorded when the tally first passed, latched. Every node
+   *   that runs a release knowing the version before it passes records it at the same block. A
+   *   node upgraded later replays the blocks above its persisted head and records it at the
+   *   first tally step there that passes; if none does before a block depending on it, the node
+   *   stops at that block and needs a resync or a snapshot from an upgraded node.</li>
+   * </ul>
+   */
+  public boolean pass(int version) {
     if (manager == null) {
       throw new IllegalStateException("not inited");
     }
+    if (version > MIN_WITNESS_TALLY_VERSION) {
+      return manager.getDynamicPropertiesStore().getLatestVersion() >= version;
+    }
+    if (version == MIN_WITNESS_TALLY_VERSION) {
+      return passByWitnessTally(version);
+    }
+    return passBySlotStats(version);
+  }
+
+  private synchronized boolean passBySlotStats(int version) {
     if (version > ForkBlockVersionEnum.VERSION_4_0.getValue()) {
       return passNew(version);
     } else {
@@ -82,11 +142,7 @@ public class ForkController {
       logger.warn("Not exist block version: {}.", version);
       return false;
     }
-    long latestBlockTime = manager.getDynamicPropertiesStore().getLatestBlockHeaderTimestamp();
-    long maintenanceTimeInterval = manager.getDynamicPropertiesStore().getMaintenanceTimeInterval();
-    long hardForkTime = ((versionEnum.getHardForkTime() - 1) / maintenanceTimeInterval + 1)
-        * maintenanceTimeInterval;
-    if (latestBlockTime < hardForkTime) {
+    if (!reachedHardForkTime(versionEnum)) {
       return false;
     }
     byte[] stats = manager.getDynamicPropertiesStore().statsByVersion(version);
@@ -101,6 +157,84 @@ public class ForkController {
     }
     return count >= ceil((double) versionEnum.getHardForkRate() * stats.length / 100,
         manager.getDynamicPropertiesStore().disableJavaLangMath());
+  }
+
+  private boolean reachedHardForkTime(ForkBlockVersionEnum versionEnum) {
+    DynamicPropertiesStore store = manager.getDynamicPropertiesStore();
+    long latestBlockTime = store.getLatestBlockHeaderTimestamp();
+    long maintenanceTimeInterval = store.getMaintenanceTimeInterval();
+    long hardForkTime = ((versionEnum.getHardForkTime() - 1) / maintenanceTimeInterval + 1)
+        * maintenanceTimeInterval;
+    return latestBlockTime >= hardForkTime;
+  }
+
+  private boolean passByWitnessTally(int version) {
+    ForkBlockVersionEnum versionEnum = ForkBlockVersionEnum.getForkBlockVersionEnum(version);
+    if (versionEnum == null) {
+      logger.warn("Not exist block version: {}.", version);
+      return false;
+    }
+    if (!reachedHardForkTime(versionEnum)) {
+      return false;
+    }
+    WitnessScheduleStore scheduleStore = manager.getWitnessScheduleStore();
+    if (!scheduleStore.hasActiveWitnesses()) {
+      return false;
+    }
+    List<ByteString> witnesses = scheduleStore.getActiveWitnesses();
+    return reachesRate(versionEnum, tally(version, witnesses, null, false), witnesses.size());
+  }
+
+  private static boolean reachesRate(ForkBlockVersionEnum versionEnum, int count, int size) {
+    return size > 0 && (long) count * 100 >= (long) versionEnum.getHardForkRate() * size;
+  }
+
+  private int tally(int version, List<ByteString> witnesses, List<String> uncounted,
+      boolean blockThread) {
+    long head = manager.getDynamicPropertiesStore().getLatestBlockHeaderNumber();
+    long window = (long) WITNESS_TALLY_ROUNDS * witnesses.size();
+    int count = 0;
+    for (ByteString address : witnesses) {
+      if (latestBlockCarries(address.toByteArray(), version, head, window, blockThread)) {
+        ++count;
+      } else if (uncounted != null) {
+        uncounted.add(ByteArray.toHexString(address.toByteArray()));
+      }
+    }
+    return count;
+  }
+
+  private boolean latestBlockCarries(byte[] address, int version, long head, long window,
+      boolean blockThread) {
+    WitnessCapsule witness = manager.getWitnessStore().get(address);
+    if (witness == null) {
+      return false;
+    }
+    long blockNum = witness.getLatestBlockNum();
+    if (blockNum <= 0 || blockNum > head || head - blockNum > window) {
+      return false;
+    }
+    Integer blockVersion = storedBlockVersion(blockNum, head, blockThread);
+    return blockVersion != null && blockVersion >= version;
+  }
+
+  private Integer storedBlockVersion(long blockNum, long head, boolean blockThread) {
+    try {
+      BlockId blockId = manager.getBlockIdByNum(blockNum);
+      Integer version = BLOCK_VERSIONS.getIfPresent(blockId);
+      if (version == null) {
+        version = manager.getBlockById(blockId)
+            .getInstance().getBlockHeader().getRawData().getVersion();
+        BLOCK_VERSIONS.put(blockId, version);
+      }
+      return version;
+    } catch (ItemNotFoundException | BadItemException e) {
+      if (blockThread && blockNum <= head) {
+        logger.error("Witness tally cannot read block {}, head: {}: {}.",
+            blockNum, head, e.getMessage());
+      }
+      return null;
+    }
   }
 
 
@@ -127,7 +261,7 @@ public class ForkController {
   }
 
   private void downgrade(int version, int slot) {
-    for (ForkBlockVersionEnum versionEnum : ForkBlockVersionEnum.values()) {
+    for (ForkBlockVersionEnum versionEnum : SLOT_STATS_VERSIONS) {
       int versionValue = versionEnum.getValue();
       if (versionValue > version && !pass(versionValue)) {
         byte[] stats = manager.getDynamicPropertiesStore().statsByVersion(versionValue);
@@ -140,7 +274,7 @@ public class ForkController {
   }
 
   private void upgrade(int version, int slotSize) {
-    for (ForkBlockVersionEnum versionEnum : ForkBlockVersionEnum.values()) {
+    for (ForkBlockVersionEnum versionEnum : SLOT_STATS_VERSIONS) {
       int versionValue = versionEnum.getValue();
       if (versionValue < version && !pass(versionValue)) {
         byte[] stats = manager.getDynamicPropertiesStore().statsByVersion(versionValue);
@@ -154,6 +288,16 @@ public class ForkController {
   }
 
   public synchronized void update(BlockCapsule blockCapsule) {
+    int version = blockCapsule.getInstance().getBlockHeader().getRawData().getVersion();
+    BLOCK_VERSIONS.put(blockCapsule.getBlockId(), version);
+    boolean maintenanceBlock = manager.getDynamicPropertiesStore().getStateFlag() == 1;
+    if (version >= MIN_WITNESS_TALLY_VERSION || maintenanceBlock) {
+      recordLatestVersionByWitnessTally(maintenanceBlock);
+    }
+    if (version >= MIN_WITNESS_TALLY_VERSION) {
+      return;
+    }
+
     List<ByteString> witnesses = manager.getWitnessScheduleStore().getActiveWitnesses();
     ByteString witness = blockCapsule.getWitnessAddress();
     int slot = witnesses.indexOf(witness);
@@ -161,7 +305,6 @@ public class ForkController {
       return;
     }
 
-    int version = blockCapsule.getInstance().getBlockHeader().getRawData().getVersion();
     if (version < ForkBlockVersionConsts.ENERGY_LIMIT) {
       return;
     }
@@ -200,9 +343,40 @@ public class ForkController {
         version);
   }
 
+  // Runs after the block is stored and the head advanced, so the block's own vote is counted.
+  private void recordLatestVersionByWitnessTally(boolean maintenanceBlock) {
+    WitnessScheduleStore scheduleStore = manager.getWitnessScheduleStore();
+    if (!scheduleStore.hasActiveWitnesses()) {
+      return;
+    }
+    DynamicPropertiesStore store = manager.getDynamicPropertiesStore();
+    List<ByteString> witnesses = null;
+    for (ForkBlockVersionEnum versionEnum : WITNESS_TALLY_VERSIONS) {
+      int version = versionEnum.getValue();
+      boolean recorded = store.getLatestVersion() >= version;
+      if ((recorded && !maintenanceBlock) || !reachedHardForkTime(versionEnum)) {
+        continue;
+      }
+      if (witnesses == null) {
+        witnesses = scheduleStore.getActiveWitnesses();
+      }
+      List<String> uncounted = new ArrayList<>();
+      int count = tally(version, witnesses, uncounted, true);
+      if (!Objects.equals(loggedTally.put(version, count), count)) {
+        logger.info("Fork version {} witness tally: {} of {}, uncounted: {}.",
+            version, count, witnesses.size(), uncounted);
+      }
+      if (!recorded && reachesRate(versionEnum, count, witnesses.size())) {
+        upgrade(version, witnesses.size());
+        store.saveLatestVersion(version);
+        logger.info("Fork version {} recorded as latest version.", version);
+      }
+    }
+  }
+
   public synchronized void reset() {
     int size = manager.getWitnessScheduleStore().getActiveWitnesses().size();
-    for (ForkBlockVersionEnum versionEnum : ForkBlockVersionEnum.values()) {
+    for (ForkBlockVersionEnum versionEnum : SLOT_STATS_VERSIONS) {
       int versionValue = versionEnum.getValue();
       byte[] stats = manager.getDynamicPropertiesStore().statsByVersion(versionValue);
       if (Objects.nonNull(stats) && !pass(versionValue)) {
