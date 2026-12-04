@@ -16,6 +16,7 @@ public class SafeExchangeProcessor implements ExchangeCapsule.Processor {
 
   }
 
+  @SuppressWarnings("FloatingPointToString") // pow result is in [1, 2]: digits match on all JDKs
   private BigDecimal exchangeToSupply(long balance, long quant) {
     long newBalance = StrictMathWrapper.addExact(balance, quant);
     BigDecimal bdQuant = BigDecimal.valueOf(quant);
@@ -27,6 +28,7 @@ public class SafeExchangeProcessor implements ExchangeCapsule.Processor {
         BigDecimal.ONE.subtract(BigDecimal.valueOf(powResult))).setScale(0, RoundingMode.DOWN);
   }
 
+  @SuppressWarnings("FloatingPointToString") // pow result is in [1, 2]: digits match on all JDKs
   private long exchangeFromSupply(long balance, BigDecimal supplyQuant) {
     BigDecimal bdBalance = BigDecimal.valueOf(balance);
     BigDecimal base = BigDecimal.ONE.add(

@@ -144,6 +144,7 @@ subprojects {
                 errorproneArgs.addAll([
                         '-Xep:DefaultLocale:ERROR',
                         '-Xep:BigDecimalFloatingPointConstructor:ERROR',
+                        '-Xep:FloatingPointToString:ERROR',
                         '-Xep:SelfAssignment:ERROR',
                         '-Xep:ForbidJavaLangMath:ERROR',
                         '-Xep:ComparatorNeverReturnsZero:ERROR',
