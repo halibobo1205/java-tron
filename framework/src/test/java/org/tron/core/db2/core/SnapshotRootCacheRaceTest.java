@@ -567,21 +567,21 @@ public class SnapshotRootCacheRaceTest {
   // ---- helpers ----
 
   @SuppressWarnings("unchecked")
-  private static TronCache<WrappedByteArray, WrappedByteArray> tronCache(SnapshotRoot root)
+  private static TronCache<SaltedKey, WrappedByteArray> tronCache(SnapshotRoot root)
       throws Exception {
     Field f = SnapshotRoot.class.getDeclaredField("cache");
     f.setAccessible(true);
-    return (TronCache<WrappedByteArray, WrappedByteArray>) f.get(root);
+    return (TronCache<SaltedKey, WrappedByteArray>) f.get(root);
   }
 
   private static WrappedByteArray peek(SnapshotRoot root, byte[] key) throws Exception {
-    return tronCache(root).getIfPresent(WrappedByteArray.of(key));
+    return tronCache(root).getIfPresent(new SaltedKey(key));
   }
 
   @SuppressWarnings("unchecked")
-  private static Cache<WrappedByteArray, WrappedByteArray> guava(SnapshotRoot root)
+  private static Cache<SaltedKey, WrappedByteArray> guava(SnapshotRoot root)
       throws Exception {
-    return (Cache<WrappedByteArray, WrappedByteArray>) guavaField().get(tronCache(root));
+    return (Cache<SaltedKey, WrappedByteArray>) guavaField().get(tronCache(root));
   }
 
   private static Object cacheLock(SnapshotRoot root) throws Exception {
@@ -659,7 +659,7 @@ public class SnapshotRootCacheRaceTest {
   }
 
   private static void evict(SnapshotRoot root, byte[] key) throws Exception {
-    guava(root).invalidate(WrappedByteArray.of(key));
+    guava(root).invalidate(new SaltedKey(key));
   }
 
   /**
@@ -668,12 +668,12 @@ public class SnapshotRootCacheRaceTest {
    */
   private static void pauseOnCachePut(SnapshotRoot root, byte[] value, boolean beforePut,
       CountDownLatch reached, CountDownLatch resume) throws Exception {
-    Cache<WrappedByteArray, WrappedByteArray> delegate = guava(root);
+    Cache<SaltedKey, WrappedByteArray> delegate = guava(root);
     AtomicBoolean armed = new AtomicBoolean(true);
     guavaField().set(tronCache(root),
-        new ForwardingCache.SimpleForwardingCache<WrappedByteArray, WrappedByteArray>(delegate) {
+        new ForwardingCache.SimpleForwardingCache<SaltedKey, WrappedByteArray>(delegate) {
           @Override
-          public void put(WrappedByteArray k, WrappedByteArray v) {
+          public void put(SaltedKey k, WrappedByteArray v) {
             boolean pause = Arrays.equals(value, v.getBytes()) && armed.compareAndSet(true, false);
             if (pause && beforePut) {
               park(reached, resume);

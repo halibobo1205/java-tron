@@ -95,7 +95,7 @@ public class WrappedByteArrayTest {
     }
   }
 
-  private static byte[] collidingBytes(int index) {
+  public static byte[] collidingBytes(int index) {
     byte[] bytes = new byte[COLLIDING_BLOCKS * 2];
     for (int j = 0; j < COLLIDING_BLOCKS; j++) {
       int high = index % 9 - 4;
