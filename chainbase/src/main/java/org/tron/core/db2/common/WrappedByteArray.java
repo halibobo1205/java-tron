@@ -4,9 +4,10 @@ import java.util.Arrays;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
+import org.tron.common.utils.FastByteComparisons;
 
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
-public final class WrappedByteArray {
+public final class WrappedByteArray implements Comparable<WrappedByteArray> {
 
   @Getter
   private byte[] bytes;
@@ -39,5 +40,19 @@ public final class WrappedByteArray {
   @Override
   public int hashCode() {
     return Arrays.hashCode(bytes);
+  }
+
+  @Override
+  public int compareTo(WrappedByteArray o) {
+    if (bytes == o.bytes) {
+      return 0;
+    }
+    if (bytes == null) {
+      return -1;
+    }
+    if (o.bytes == null) {
+      return 1;
+    }
+    return FastByteComparisons.compareTo(bytes, 0, bytes.length, o.bytes, 0, o.bytes.length);
   }
 }

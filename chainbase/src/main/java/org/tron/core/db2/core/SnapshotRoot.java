@@ -27,7 +27,7 @@ public class SnapshotRoot extends AbstractSnapshot<byte[], byte[]> {
   private Snapshot solidity;
   private boolean isAccountDB;
 
-  private TronCache<WrappedByteArray, WrappedByteArray> cache;
+  private TronCache<SaltedKey, WrappedByteArray> cache;
   private static final List<String> CACHE_DBS = CommonParameter.getInstance()
       .getStorage().getCacheDbs();
 
@@ -57,13 +57,17 @@ public class SnapshotRoot extends AbstractSnapshot<byte[], byte[]> {
 
   @Override
   public byte[] get(byte[] key) {
-    WrappedByteArray cache = getCache(key);
-    if (cache != null) {
-      return cache.getBytes();
+    if (!cached()) {
+      return db.get(key);
+    }
+    SaltedKey cacheKey = new SaltedKey(key);
+    WrappedByteArray hit = cache.getIfPresent(cacheKey);
+    if (hit != null) {
+      return hit.getBytes();
     }
     long observed = this.cacheGen;
     byte[] value = db.get(key);
-    refillCache(key, value, observed);
+    refillCache(cacheKey, value, observed);
     return value;
   }
 
@@ -166,7 +170,7 @@ public class SnapshotRoot extends AbstractSnapshot<byte[], byte[]> {
       synchronized (this.cacheLock) {
         this.cacheGen++;
       }
-      cache.put(WrappedByteArray.of(key), WrappedByteArray.of(value));
+      cache.put(new SaltedKey(key), WrappedByteArray.of(value));
     }
   }
 
@@ -175,25 +179,18 @@ public class SnapshotRoot extends AbstractSnapshot<byte[], byte[]> {
       synchronized (this.cacheLock) {
         this.cacheGen++;
       }
-      values.forEach(cache::put);
+      values.forEach((k, v) -> cache.put(new SaltedKey(k.getBytes()), v));
     }
   }
 
-  private void refillCache(byte[] key, byte[] value, long observed) {
-    if (cached() && this.cacheGen == observed) {
+  private void refillCache(SaltedKey key, byte[] value, long observed) {
+    if (this.cacheGen == observed) {
       synchronized (this.cacheLock) {
         if (this.cacheGen == observed) {
-          cache.put(WrappedByteArray.of(key), WrappedByteArray.of(value));
+          cache.put(key, WrappedByteArray.of(value));
         }
       }
     }
-  }
-
-  private WrappedByteArray getCache(byte[] key) {
-    if (cached()) {
-      return cache.getIfPresent(WrappedByteArray.of(key));
-    }
-    return null;
   }
 
   // second cache
