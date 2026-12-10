@@ -1,5 +1,6 @@
 package org.tron.core.config.args;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -106,6 +107,19 @@ public class WitnessInitializerTest {
               Collections.singletonList(key), witnessAddress));
       assertEquals(ErrCode.WITNESS_INIT, configError.getErrCode());
     }
+  }
+
+  @Test
+  public void testInitWithUpperCaseHexPrefix() {
+    String prefixed = "0X" + privateKey;
+    byte[] expected = PublicMethod.getAddressByteByPrivateKey(privateKey);
+    LocalWitnesses fromConfig = WitnessInitializer.initFromCFGPrivateKey(
+        Collections.singletonList(prefixed), null);
+    assertEquals(Collections.singletonList(privateKey), fromConfig.getPrivateKeys());
+    assertArrayEquals(expected, fromConfig.getWitnessAccountAddress());
+    LocalWitnesses fromCli = WitnessInitializer.initFromCLIPrivateKey(prefixed, null);
+    assertEquals(Collections.singletonList(privateKey), fromCli.getPrivateKeys());
+    assertArrayEquals(expected, fromCli.getWitnessAccountAddress());
   }
 
   @Test

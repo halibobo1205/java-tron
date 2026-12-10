@@ -64,13 +64,14 @@ public class LocalWitnesses {
     if (CollectionUtils.isEmpty(privateKeys)) {
       return;
     }
+    List<String> validated = Lists.newArrayList();
     for (String privateKey : privateKeys) {
-      validate(privateKey);
+      validated.add(validate(privateKey));
     }
-    this.privateKeys = privateKeys;
+    this.privateKeys = validated;
   }
 
-  private void validate(String privateKey) {
+  private String validate(String privateKey) {
     if (StringUtils.startsWithIgnoreCase(privateKey, "0X")) {
       privateKey = privateKey.substring(2);
     }
@@ -89,11 +90,11 @@ public class LocalWitnesses {
     if (!ECKey.isValidPrivateKey(ByteArray.fromHexString(privateKey))) {
       throw new TronError("Invalid ECDSA witness private key", TronError.ErrCode.WITNESS_INIT);
     }
+    return privateKey;
   }
 
   public void addPrivateKeys(String privateKey) {
-    validate(privateKey);
-    this.privateKeys.add(privateKey);
+    this.privateKeys.add(validate(privateKey));
   }
 
   //get the first one recently
