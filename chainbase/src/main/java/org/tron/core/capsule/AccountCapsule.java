@@ -1191,6 +1191,10 @@ public class AccountCapsule implements ProtoCapsule<Account>, Comparable<Account
     this.account = this.account.toBuilder().setFreeNetUsage(freeNetUsage).build();
   }
 
+  public void addAllFreeAssetNetUsage(Map<String, Long> map) {
+    this.account = this.account.toBuilder().putAllFreeAssetNetUsage(map).build();
+  }
+
   public void addAllFreeAssetNetUsageV2(Map<String, Long> map) {
     this.account = this.account.toBuilder().putAllFreeAssetNetUsageV2(map).build();
   }

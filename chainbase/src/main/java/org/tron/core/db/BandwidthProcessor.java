@@ -8,6 +8,7 @@ import static org.tron.protos.contract.Common.ResourceCode.BANDWIDTH;
 
 import com.google.protobuf.ByteString;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
@@ -55,27 +56,9 @@ public class BandwidthProcessor extends ResourceProcessor {
     accountCapsule.setFreeNetUsage(increase(oldFreeNetUsage, 0, latestConsumeFreeTime, now));
 
     if (chainBaseManager.getDynamicPropertiesStore().getAllowSameTokenName() == 0) {
-      Map<String, Long> assetMap = accountCapsule.getAssetMap();
-      assetMap.forEach((assetName, balance) -> {
-        long oldFreeAssetNetUsage = accountCapsule.getFreeAssetNetUsage(assetName);
-        long latestAssetOperationTime = accountCapsule.getLatestAssetOperationTime(assetName);
-        accountCapsule.putFreeAssetNetUsage(assetName,
-            increase(oldFreeAssetNetUsage, 0, latestAssetOperationTime, now));
-      });
+      refreshFreeAssetNetUsage(accountCapsule, now);
     }
-    Map<String, Long> assetMapV2 = accountCapsule.getAssetMapV2();
-    Map<String, Long> map = new HashMap<>(assetMapV2);
-    accountCapsule.getAllFreeAssetNetUsageV2().forEach((k, v) -> {
-      if (!map.containsKey(k)) {
-        map.put(k, 0L);
-      }
-    });
-    map.forEach((assetName, balance) -> {
-      long oldFreeAssetNetUsage = accountCapsule.getFreeAssetNetUsageV2(assetName);
-      long latestAssetOperationTime = accountCapsule.getLatestAssetOperationTimeV2(assetName);
-      accountCapsule.putFreeAssetNetUsageV2(assetName,
-          increase(oldFreeAssetNetUsage, 0, latestAssetOperationTime, now));
-    });
+    refreshFreeAssetNetUsageV2(accountCapsule, now);
   }
 
   // update usage for asset issue
@@ -90,6 +73,37 @@ public class BandwidthProcessor extends ResourceProcessor {
 
     assetIssueCapsule.setPublicFreeAssetNetUsage(increase(publicFreeAssetNetUsage, 0,
         publicLatestFreeNetTime, now));
+  }
+
+  private void refreshFreeAssetNetUsage(AccountCapsule accountCapsule, long now) {
+    Map<String, Long> assetMap = accountCapsule.getAssetMap();
+    if (assetMap.isEmpty()) {
+      return;
+    }
+    Map<String, Long> freeAssetNetUsage = new LinkedHashMap<>(assetMap);
+    freeAssetNetUsage.replaceAll((assetName, ignored) -> increase(
+        accountCapsule.getFreeAssetNetUsage(assetName), 0,
+        accountCapsule.getLatestAssetOperationTime(assetName), now));
+    accountCapsule.addAllFreeAssetNetUsage(freeAssetNetUsage);
+  }
+
+  private void refreshFreeAssetNetUsageV2(AccountCapsule accountCapsule, long now) {
+    Map<String, Long> assetMapV2 = accountCapsule.getAssetMapV2();
+    Map<String, Long> oldFreeAssetNetUsageV2 = accountCapsule.getAllFreeAssetNetUsageV2();
+    if (assetMapV2.isEmpty() && oldFreeAssetNetUsageV2.isEmpty()) {
+      return;
+    }
+    Map<String, Long> freeAssetNetUsageV2 = new HashMap<>(assetMapV2);
+    oldFreeAssetNetUsageV2.forEach(
+        (assetName, ignored) -> freeAssetNetUsageV2.putIfAbsent(assetName, 0L));
+    freeAssetNetUsageV2.replaceAll((assetName, ignored) -> increase(
+        accountCapsule.getFreeAssetNetUsageV2(assetName), 0,
+        accountCapsule.getLatestAssetOperationTimeV2(assetName), now));
+    if (freeAssetNetUsageV2.size() == 1) {
+      freeAssetNetUsageV2.forEach(accountCapsule::putFreeAssetNetUsageV2);
+    } else {
+      accountCapsule.addAllFreeAssetNetUsageV2(freeAssetNetUsageV2);
+    }
   }
 
 
