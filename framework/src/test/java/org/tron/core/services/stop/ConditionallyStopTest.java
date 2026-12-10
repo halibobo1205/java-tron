@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -25,6 +26,7 @@ import org.tron.consensus.dpos.DposSlot;
 import org.tron.core.ChainBaseManager;
 import org.tron.core.capsule.AccountCapsule;
 import org.tron.core.capsule.BlockCapsule;
+import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.capsule.WitnessCapsule;
 import org.tron.core.config.args.Args;
 import org.tron.core.consensus.ConsensusService;
@@ -134,10 +136,16 @@ public abstract class ConditionallyStopTest extends BaseMethodTest {
 
   protected BlockCapsule createTestBlockCapsule(long time,
                                               long number, ByteString hash) {
+    return createTestBlockCapsule(time, number, hash, Collections.emptyList());
+  }
+
+  protected BlockCapsule createTestBlockCapsule(long time, long number, ByteString hash,
+      List<TransactionCapsule> transactions) {
     long slot = dposSlot.getSlot(time);
     ByteString witness = dposSlot.getScheduledWitness(slot);
     BlockCapsule blockCapsule = new BlockCapsule(number, Sha256Hash.wrap(hash), time, witness);
     blockCapsule.generatedByMyself = true;
+    transactions.forEach(blockCapsule::addTransaction);
     blockCapsule.setMerkleRoot();
     String pri = witnesses.get(ByteArray.toHexString(witness.toByteArray()));
     blockCapsule.sign(ByteArray.fromHexString(pri));

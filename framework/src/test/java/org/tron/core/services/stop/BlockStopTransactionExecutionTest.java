@@ -304,6 +304,41 @@ public class BlockStopTransactionExecutionTest extends ConditionallyStopTest {
     assertEquals(target, persistedHeight());
   }
 
+  @Test(timeout = 180_000)
+  public void forkSwitchReachingTheTargetHoldsIt() throws Exception {
+    ReflectUtils.setFieldValue(dbManager, "latestSolidityNumShutDown", 100_000L);
+    while (headHeight() < 40) {
+      generateBlock();
+    }
+    long head = headHeight();
+    long slotTime = chainManager.getNextBlockSlotTime();
+    ByteString parent = chainManager.getDynamicPropertiesStore().getLatestBlockHeaderHash()
+        .getByteString();
+    BlockCapsule old1 = createTestBlockCapsule(slotTime + 9000, head + 1, parent);
+    BlockCapsule old2 = createTestBlockCapsule(slotTime + 12000, head + 2,
+        old1.getBlockId().getByteString());
+    BlockCapsule new1 = createTestBlockCapsule(slotTime, head + 1, parent);
+    BlockCapsule new2 = createTestBlockCapsule(slotTime + 3000, head + 2,
+        new1.getBlockId().getByteString());
+    BlockCapsule new3 = createTestBlockCapsule(slotTime + 6000, head + 3,
+        new2.getBlockId().getByteString());
+    tronNetDelegate.processBlock(old1, false);
+    tronNetDelegate.processBlock(old2, false);
+    long target = persistedHeight() + 1;
+    assertTrue(solidHeight() > target);
+    ReflectUtils.setFieldValue(dbManager, "latestSolidityNumShutDown", target);
+
+    for (BlockCapsule block : new BlockCapsule[] {new1, new2, new3}) {
+      tronNetDelegate.processBlock(block, false);
+    }
+    assertEquals(new3.getBlockId(), chainManager.getHeadBlockId());
+    assertEquals(target, persistedHeight());
+
+    generateBlock();
+    assertTrue(tronNetDelegate.isHitDown());
+    assertEquals(target, persistedHeight());
+  }
+
   private void stopWithSolidJump(int spacing, int jump, int offset) throws Exception {
     // Let the solid height of an earlier jump fall behind head again.
     ReflectUtils.setFieldValue(dbManager, "latestSolidityNumShutDown", 100_000L);
