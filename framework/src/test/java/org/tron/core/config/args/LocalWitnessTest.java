@@ -15,6 +15,7 @@
 
 package org.tron.core.config.args;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -82,13 +83,12 @@ public class LocalWitnessTest {
 
   @Test
   public void whenSetPrefixPrivateKey() {
-    localWitness
-        .setPrivateKeys(Lists
-            .newArrayList("0x" + PRIVATE_KEY));
-    localWitness
-        .setPrivateKeys(Lists
-            .newArrayList("0X" + PRIVATE_KEY));
-    Assert.assertNotNull(localWitness.getPrivateKey());
+    byte[] address = ECKey.fromPrivate(ByteArray.fromHexString(PRIVATE_KEY)).getAddress();
+    for (String prefix : Arrays.asList("0x", "0X")) {
+      localWitness.setPrivateKeys(Lists.newArrayList(prefix + PRIVATE_KEY));
+      assertEquals(Lists.newArrayList(PRIVATE_KEY), localWitness.getPrivateKeys());
+      assertArrayEquals(address, localWitness.getPublicKey());
+    }
   }
 
   @Test
@@ -106,14 +106,14 @@ public class LocalWitnessTest {
 
   @Test
   public void testValidPrivateKeyWithPrefix() {
-    LocalWitnesses localWitnesses = new LocalWitnesses();
-
-    try {
-      localWitnesses.addPrivateKeys("0x" + PRIVATE_KEY);
-      Assert.assertEquals(1, localWitnesses.getPrivateKeys().size());
-      Assert.assertEquals("0x" + PRIVATE_KEY, localWitnesses.getPrivateKeys().get(0));
-    } catch (Exception e) {
-      fail(e.getMessage());
+    byte[] address = ECKey.fromPrivate(ByteArray.fromHexString(PRIVATE_KEY)).getAddress();
+    for (String prefix : Arrays.asList("0x", "0X")) {
+      LocalWitnesses localWitnesses = new LocalWitnesses();
+      localWitnesses.addPrivateKeys(prefix + PRIVATE_KEY);
+      assertEquals(Lists.newArrayList(PRIVATE_KEY), localWitnesses.getPrivateKeys());
+      assertArrayEquals(address, localWitnesses.getPublicKey());
+      localWitnesses.initWitnessAccountAddress(null);
+      assertArrayEquals(address, localWitnesses.getWitnessAccountAddress());
     }
   }
 
