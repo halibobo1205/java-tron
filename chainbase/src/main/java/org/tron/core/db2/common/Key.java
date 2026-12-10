@@ -4,7 +4,7 @@ import java.util.Arrays;
 import lombok.EqualsAndHashCode;
 
 @EqualsAndHashCode
-public final class Key {
+public final class Key implements Comparable<Key> {
 
   final private WrappedByteArray data;
 
@@ -27,5 +27,10 @@ public final class Key {
     }
 
     return Arrays.copyOf(key, key.length);
+  }
+
+  @Override
+  public int compareTo(Key o) {
+    return data.compareTo(o.data);
   }
 }
