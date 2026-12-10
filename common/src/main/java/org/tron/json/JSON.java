@@ -65,10 +65,15 @@ public final class JSON {
   }
 
   private static JsonFactory buildFactory() {
-    return JsonFactory.builder().streamReadConstraints(StreamReadConstraints.builder()
+    return JsonFactory.builder()
+        // Parse each field name as an independent String instead of caching it in the
+        // factory's shared symbol table; this also makes INTERN_FIELD_NAMES irrelevant.
+        .disable(JsonFactory.Feature.CANONICALIZE_FIELD_NAMES)
+        .streamReadConstraints(StreamReadConstraints.builder()
             .maxNestingDepth(Constant.MAX_NESTING_DEPTH)
             .maxTokenCount(Constant.MAX_TOKEN_COUNT)
-            .build()).build();
+            .build())
+        .build();
   }
 
   private JSON() {
