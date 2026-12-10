@@ -21,6 +21,7 @@ import org.tron.common.TestConstants;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ForkController;
 import org.tron.core.Wallet;
+import org.tron.core.WitnessSupportHelper;
 import org.tron.core.capsule.AccountCapsule;
 import org.tron.core.capsule.ProposalCapsule;
 import org.tron.core.capsule.TransactionResultCapsule;
@@ -47,6 +48,8 @@ public class ProposalCreateActuatorTest extends BaseTest {
   private static final String URL = "https://tron.network";
   private static final String OWNER_ADDRESS_INVALID = "aaaa";
   private static final String OWNER_ADDRESS_NOACCOUNT;
+
+  private WitnessSupportHelper witnessSupport;
 
   static {
     Args.setParam(new String[]{"--output-directory", dbPath()}, TestConstants.TEST_CONF);
@@ -642,8 +645,9 @@ public class ProposalCreateActuatorTest extends BaseTest {
 
   /**
    * VERSION_4_8_3 and its predecessor VERSION_4_8_2: hardForkTime is long past, so the next
-   * maintenance interval activates them; filling all stats slots satisfies the rate
-   * threshold. VERSION_4_8_2 is required to validate ALLOW_HARDEN_EXCHANGE_CALCULATION(98).
+   * maintenance interval activates them; every active witness producing a version-40 block
+   * passes VERSION_4_8_3 and filling all stats slots passes VERSION_4_8_2, which is required
+   * to validate ALLOW_HARDEN_EXCHANGE_CALCULATION(98).
    */
   private void activateCloseExchangeFork() {
     long maintenanceTimeInterval =
@@ -654,8 +658,8 @@ public class ProposalCreateActuatorTest extends BaseTest {
     dbManager.getDynamicPropertiesStore().saveLatestBlockHeaderTimestamp(hardForkTime + 1);
     byte[] stats = new byte[27];
     Arrays.fill(stats, (byte) 1);
-    dbManager.getDynamicPropertiesStore()
-        .statsByVersion(ForkBlockVersionEnum.VERSION_4_8_3.getValue(), stats);
+    witnessSupport = WitnessSupportHelper.activate(chainBaseManager,
+        ForkBlockVersionEnum.VERSION_4_8_3);
     dbManager.getDynamicPropertiesStore()
         .statsByVersion(ForkBlockVersionEnum.VERSION_4_8_2.getValue(), stats);
     Assert.assertTrue(ForkController.instance()
@@ -665,9 +669,9 @@ public class ProposalCreateActuatorTest extends BaseTest {
   }
 
   private void deactivateCloseExchangeFork() {
+    witnessSupport.restore();
+    witnessSupport = null;
     dbManager.getDynamicPropertiesStore().saveLatestBlockHeaderTimestamp(1000000);
-    dbManager.getDynamicPropertiesStore()
-        .statsByVersion(ForkBlockVersionEnum.VERSION_4_8_3.getValue(), new byte[27]);
     dbManager.getDynamicPropertiesStore()
         .statsByVersion(ForkBlockVersionEnum.VERSION_4_8_2.getValue(), new byte[27]);
   }
