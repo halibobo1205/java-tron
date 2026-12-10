@@ -352,6 +352,43 @@ public class ManagerTest extends BaseMethodTest {
   }
 
   @Test
+  public void validateTaposRejectsInvalidRefLengths() {
+    TaposException longHash = assertThrows(TaposException.class,
+        () -> dbManager.validateTapos(taposTransaction(2, 9)));
+    Assert.assertEquals(
+        "Tapos failed, invalid ref block bytes length 2 or ref block hash length 9",
+        longHash.getMessage());
+
+    TaposException longBytes = assertThrows(TaposException.class,
+        () -> dbManager.validateTapos(taposTransaction(3, 8)));
+    Assert.assertEquals(
+        "Tapos failed, invalid ref block bytes length 3 or ref block hash length 8",
+        longBytes.getMessage());
+
+    TaposException empty = assertThrows(TaposException.class,
+        () -> dbManager.validateTapos(taposTransaction(0, 0)));
+    Assert.assertEquals(
+        "Tapos failed, invalid ref block bytes length 0 or ref block hash length 0",
+        empty.getMessage());
+
+    TaposException wellFormed = assertThrows(TaposException.class,
+        () -> dbManager.validateTapos(new TransactionCapsule(Transaction.newBuilder()
+            .setRawData(Transaction.raw.newBuilder()
+                .setRefBlockBytes(ByteString.copyFrom(new byte[] {0x7f, 0x7f}))
+                .setRefBlockHash(ByteString.copyFrom(new byte[8])))
+            .build())));
+    Assert.assertTrue(wellFormed.getMessage().startsWith("Tapos failed, block not found"));
+  }
+
+  private TransactionCapsule taposTransaction(int refBlockBytesSize, int refBlockHashSize) {
+    return new TransactionCapsule(Transaction.newBuilder()
+        .setRawData(Transaction.raw.newBuilder()
+            .setRefBlockBytes(ByteString.copyFrom(new byte[refBlockBytesSize]))
+            .setRefBlockHash(ByteString.copyFrom(new byte[refBlockHashSize])))
+        .build());
+  }
+
+  @Test
   public void GetterInstanceTest() {
 
     Assert.assertTrue(chainManager.getTransactionStore() instanceof TransactionStore);

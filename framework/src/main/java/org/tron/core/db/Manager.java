@@ -193,6 +193,8 @@ public class Manager {
   private static final int SLEEP_FOR_WAIT_LOCK = 10;
   private static final int NO_BLOCK_WAITING_LOCK = 0;
   private static final int AUTO_STOP_PREVIEW_COUNT = 3;
+  private static final int REF_BLOCK_BYTES_SIZE = 2;
+  private static final int REF_BLOCK_HASH_SIZE = 8;
   private static final DateTimeFormatter AUTO_STOP_TIME_FORMAT = DateTimeFormatter
       .ofPattern("EEE yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).withZone(ZoneOffset.UTC);
   private final int shieldedTransInPendingMaxCounts =
@@ -804,6 +806,12 @@ public class Manager {
         .getRawData().getRefBlockHash().toByteArray();
     byte[] refBlockNumBytes = transactionCapsule.getInstance()
         .getRawData().getRefBlockBytes().toByteArray();
+    if (refBlockNumBytes.length != REF_BLOCK_BYTES_SIZE
+        || refBlockHash.length != REF_BLOCK_HASH_SIZE) {
+      throw new TaposException(String.format(
+          "Tapos failed, invalid ref block bytes length %d or ref block hash length %d",
+          refBlockNumBytes.length, refBlockHash.length));
+    }
     try {
       byte[] blockHash = chainBaseManager.getRecentBlockStore().get(refBlockNumBytes).getData();
       if (!Arrays.equals(blockHash, refBlockHash)) {
