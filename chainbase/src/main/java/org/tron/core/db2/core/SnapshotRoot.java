@@ -30,6 +30,7 @@ public class SnapshotRoot extends AbstractSnapshot<byte[], byte[]> {
   private TronCache<WrappedByteArray, WrappedByteArray> cache;
   private static final List<String> CACHE_DBS = CommonParameter.getInstance()
       .getStorage().getCacheDbs();
+  private static final int MAX_CACHED_KEY_SIZE = 128;
 
   // Refill protocol for the shared root cache. Writes to one root must stay serialized
   // (SnapshotManager runs them one at a time); readers call get() concurrently.
@@ -57,6 +58,9 @@ public class SnapshotRoot extends AbstractSnapshot<byte[], byte[]> {
 
   @Override
   public byte[] get(byte[] key) {
+    if (key != null && key.length > MAX_CACHED_KEY_SIZE) {
+      return db.get(key);
+    }
     WrappedByteArray cache = getCache(key);
     if (cache != null) {
       return cache.getBytes();
