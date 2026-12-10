@@ -10,6 +10,7 @@ import java.util.Objects;
 
 public class BlockBalanceTraceCapsule implements ProtoCapsule<BlockBalanceTrace> {
   private BlockBalanceTrace balanceTrace;
+  private BlockBalanceTrace.Builder pendingBalanceTrace;
 
   public BlockBalanceTraceCapsule() {
     balanceTrace = BlockBalanceTrace.newBuilder().build();
@@ -41,15 +42,18 @@ public class BlockBalanceTraceCapsule implements ProtoCapsule<BlockBalanceTrace>
   }
 
   public void addTransactionBalanceTrace(TransactionBalanceTrace transactionBalanceTrace) {
-    balanceTrace = balanceTrace.toBuilder()
-        .addTransactionBalanceTrace(transactionBalanceTrace)
-        .build();
+    pendingBalanceTrace().addTransactionBalanceTrace(transactionBalanceTrace);
   }
 
   public void setTransactionBalanceTrace(int index, TransactionBalanceTrace transactionBalanceTrace) {
-    balanceTrace = balanceTrace.toBuilder()
-        .setTransactionBalanceTrace(index, transactionBalanceTrace)
-        .build();
+    pendingBalanceTrace().setTransactionBalanceTrace(index, transactionBalanceTrace);
+  }
+
+  private BlockBalanceTrace.Builder pendingBalanceTrace() {
+    if (pendingBalanceTrace == null) {
+      pendingBalanceTrace = balanceTrace.toBuilder();
+    }
+    return pendingBalanceTrace;
   }
 
 //  public void setParentBlockIdentifier(BlockBalanceTrace.BlockIdentifier blockIdentifier) {
@@ -60,26 +64,31 @@ public class BlockBalanceTraceCapsule implements ProtoCapsule<BlockBalanceTrace>
 
   @Override
   public byte[] getData() {
-    if (Objects.isNull(balanceTrace)) {
+    BlockBalanceTrace instance = getInstance();
+    if (Objects.isNull(instance)) {
       return null;
     }
-    return balanceTrace.toByteArray();
+    return instance.toByteArray();
   }
 
   @Override
   public BlockBalanceTrace getInstance() {
+    if (pendingBalanceTrace != null) {
+      balanceTrace = pendingBalanceTrace.build();
+      pendingBalanceTrace = null;
+    }
     return balanceTrace;
   }
 
   public BlockBalanceTrace.BlockIdentifier getBlockIdentifier() {
-    return balanceTrace.getBlockIdentifier();
+    return getInstance().getBlockIdentifier();
   }
 
   public long getTimestamp() {
-    return balanceTrace.getTimestamp();
+    return getInstance().getTimestamp();
   }
 
   public List<TransactionBalanceTrace> getTransactions() {
-    return balanceTrace.getTransactionBalanceTraceList();
+    return getInstance().getTransactionBalanceTraceList();
   }
 }

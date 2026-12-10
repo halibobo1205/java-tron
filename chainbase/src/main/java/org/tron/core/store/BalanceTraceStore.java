@@ -1,9 +1,9 @@
 package org.tron.core.store;
 
+import com.google.protobuf.ByteString;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,9 +35,7 @@ public class BalanceTraceStore extends TronStoreWithRevoking<BlockBalanceTraceCa
   @Setter
   private BlockBalanceTraceCapsule currentBlockBalanceTraceCapsule;
 
-  @Getter
-  @Setter
-  private TransactionBalanceTrace currentTransactionBalanceTrace;
+  private TransactionBalanceTrace.Builder currentTransactionBalanceTrace;
 
   @Autowired
   protected BalanceTraceStore(@Value("balance-trace") String dbName) {
@@ -64,8 +62,9 @@ public class BalanceTraceStore extends TronStoreWithRevoking<BlockBalanceTraceCa
       return;
     }
 
-    if (!CollectionUtils.isEmpty(currentTransactionBalanceTrace.getOperationList())) {
-      currentBlockBalanceTraceCapsule.addTransactionBalanceTrace(currentTransactionBalanceTrace);
+    if (currentTransactionBalanceTrace.getOperationCount() > 0) {
+      currentBlockBalanceTraceCapsule.addTransactionBalanceTrace(
+          currentTransactionBalanceTrace.build());
     }
 
     currentTransactionId = null;
@@ -99,8 +98,22 @@ public class BalanceTraceStore extends TronStoreWithRevoking<BlockBalanceTraceCa
     setCurrentTransactionId(transactionCapsule);
     currentTransactionBalanceTrace = TransactionBalanceTrace.newBuilder()
         .setTransactionIdentifier(transactionCapsule.getTransactionId().getByteString())
-        .setType(transactionCapsule.getInstance().getRawData().getContract(0).getType().name())
-        .build();
+        .setType(transactionCapsule.getInstance().getRawData().getContract(0).getType().name());
+  }
+
+  public TransactionBalanceTrace getCurrentTransactionBalanceTrace() {
+    return currentTransactionBalanceTrace == null ? null : currentTransactionBalanceTrace.build();
+  }
+
+  public void addCurrentTransactionOperation(ByteString address, long amount) {
+    if (currentTransactionBalanceTrace == null) {
+      return;
+    }
+    currentTransactionBalanceTrace.addOperation(TransactionBalanceTrace.Operation.newBuilder()
+        .setAddress(address)
+        .setAmount(amount)
+        .setOperationIdentifier(currentTransactionBalanceTrace.getOperationCount())
+        .build());
   }
 
   public void updateCurrentTransactionStatus(String status) {
@@ -111,9 +124,7 @@ public class BalanceTraceStore extends TronStoreWithRevoking<BlockBalanceTraceCa
       return;
     }
 
-    currentTransactionBalanceTrace = currentTransactionBalanceTrace.toBuilder()
-        .setStatus(StringUtils.isEmpty(status) ? "SUCCESS" : status)
-        .build();
+    currentTransactionBalanceTrace.setStatus(StringUtils.isEmpty(status) ? "SUCCESS" : status);
   }
 
   private void putBlockBalanceTrace(BlockBalanceTraceCapsule blockBalanceTrace) {

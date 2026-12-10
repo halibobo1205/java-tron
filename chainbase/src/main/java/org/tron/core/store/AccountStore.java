@@ -1,6 +1,5 @@
 package org.tron.core.store;
 
-import com.google.protobuf.ByteString;
 import com.typesafe.config.ConfigObject;
 import org.apache.commons.lang3.ArrayUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,13 +12,10 @@ import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.db.TronStoreWithRevoking;
 import org.tron.core.db.accountstate.AccountStateCallBackUtils;
 import org.tron.core.exception.TronError;
-import org.tron.protos.contract.BalanceContract.TransactionBalanceTrace;
-import org.tron.protos.contract.BalanceContract.TransactionBalanceTrace.Operation;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.OptionalLong;
 
 @Component
 public class AccountStore extends TronStoreWithRevoking<AccountCapsule> {
@@ -134,32 +130,7 @@ public class AccountStore extends TronStoreWithRevoking<AccountCapsule> {
   // do somethings
   // check old balance and new balance, if equals, do nothing, then get balance trace from balancetraceStore
   private void recordBalance(AccountCapsule accountCapsule, long diff) {
-    TransactionBalanceTrace transactionBalanceTrace = balanceTraceStore.getCurrentTransactionBalanceTrace();
-
-    if (transactionBalanceTrace == null) {
-      return;
-    }
-
-    long operationIdentifier;
-    OptionalLong max = transactionBalanceTrace.getOperationList().stream()
-        .mapToLong(Operation::getOperationIdentifier)
-        .max();
-    if (max.isPresent()) {
-      operationIdentifier = max.getAsLong() + 1;
-    } else {
-      operationIdentifier = 0;
-    }
-
-    ByteString address = accountCapsule.getAddress();
-    Operation operation = Operation.newBuilder()
-        .setAddress(address)
-        .setAmount(diff)
-        .setOperationIdentifier(operationIdentifier)
-        .build();
-    transactionBalanceTrace = transactionBalanceTrace.toBuilder()
-        .addOperation(operation)
-        .build();
-    balanceTraceStore.setCurrentTransactionBalanceTrace(transactionBalanceTrace);
+    balanceTraceStore.addCurrentTransactionOperation(accountCapsule.getAddress(), diff);
   }
 
   @Override
