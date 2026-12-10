@@ -117,6 +117,7 @@ import org.tron.common.prometheus.MetricKeys;
 import org.tron.common.prometheus.MetricLabels;
 import org.tron.common.prometheus.Metrics;
 import org.tron.common.runtime.ProgramResult;
+import org.tron.common.runtime.vm.DataWord;
 import org.tron.common.runtime.vm.LogInfo;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ByteUtil;
@@ -3339,6 +3340,13 @@ public class Wallet {
 
     if (!Args.getInstance().isSupportConstant()) {
       throw new ContractValidateException("this node does not support constant");
+    }
+
+    int ownerAddressLength = trxCap.getOwnerAddress().length;
+    if (ownerAddressLength > DataWord.WORD_SIZE) {
+      throw new ContractValidateException(String.format(
+          "owner_address must not exceed %d bytes, got %d", DataWord.WORD_SIZE,
+          ownerAddressLength));
     }
 
     Block headBlock;
