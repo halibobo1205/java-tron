@@ -259,6 +259,7 @@ public class Manager {
   private BlockingQueue<TransactionCapsule> rePushTransactions;
   @Getter
   private BlockingQueue<TriggerCapsule> triggerCapsuleQueue;
+  private final List<TransactionTrace> postedContractTriggerTraces = new ArrayList<>();
   // log filter
   @Autowired
   private FilterCapsuleQueue filterCapsuleQueue;
@@ -266,6 +267,7 @@ public class Manager {
   @Getter
   private volatile long latestSolidityNumShutDown;
   private long autoStopTime = -1;
+  private long switchForkSolidNum = Long.MAX_VALUE;
   @Getter
   private long lastUsedSolidityNum = -1;
   @Getter
@@ -1094,39 +1096,62 @@ public class Manager {
       TooBigTransactionException, DupTransactionException, TaposException,
       ValidateScheduleException, ReceiptCheckErrException, VMIllegalException,
       TooBigTransactionResultException, ZksnarkException, BadBlockException, EventBloomException {
-    processBlock(block, txs);
-    chainBaseManager.getBlockStore().put(block.getBlockId().getBytes(), block);
-    chainBaseManager.getBlockIndexStore().put(block.getBlockId());
-    if (block.getTransactions().size() != 0) {
-      chainBaseManager.getTransactionRetStore()
-          .put(ByteArray.fromLong(block.getNum()), block.getResult());
-    }
+    try {
+      processBlock(block, txs);
+      chainBaseManager.getBlockStore().put(block.getBlockId().getBytes(), block);
+      chainBaseManager.getBlockIndexStore().put(block.getBlockId());
+      if (block.getTransactions().size() != 0) {
+        chainBaseManager.getTransactionRetStore()
+            .put(ByteArray.fromLong(block.getNum()), block.getResult());
+      }
 
-    updateFork(block);
-    if (autoStopTime > 0 && latestSolidityNumShutDown <= 0
-        && block.getTimeStamp() >= autoStopTime) {
-      latestSolidityNumShutDown = block.getNum();
-    }
-    if (System.currentTimeMillis() - block.getTimeStamp() >= 60_000) {
-      revokingStore.setMaxFlushCount(maxFlushCount);
-      CronExpression shutdownBlockTime = Args.getInstance().getShutdownBlockTime();
-      if (shutdownBlockTime != null) {
-        Date nextStopTime = shutdownBlockTime.getNextValidTimeAfter(
-            new Date(block.getTimeStamp() - maxFlushCount * 1000 * 3L));
-        if (nextStopTime != null && nextStopTime.compareTo(new Date(block.getTimeStamp())) <= 0) {
+      updateFork(block);
+      if (autoStopTime > 0 && latestSolidityNumShutDown <= 0
+          && block.getTimeStamp() >= autoStopTime) {
+        latestSolidityNumShutDown = block.getNum();
+      }
+      if (System.currentTimeMillis() - block.getTimeStamp() >= 60_000) {
+        revokingStore.setMaxFlushCount(maxFlushCount);
+        CronExpression shutdownBlockTime = Args.getInstance().getShutdownBlockTime();
+        if (shutdownBlockTime != null) {
+          Date nextStopTime = shutdownBlockTime.getNextValidTimeAfter(
+              new Date(block.getTimeStamp() - maxFlushCount * 1000 * 3L));
+          if (nextStopTime != null && nextStopTime.compareTo(new Date(block.getTimeStamp())) <= 0) {
+            revokingStore.setMaxFlushCount(SnapshotManager.DEFAULT_MIN_FLUSH_COUNT);
+          }
+        }
+        if (latestSolidityNumShutDown > 0 && latestSolidityNumShutDown - block.getNum()
+            <= maxFlushCount) {
           revokingStore.setMaxFlushCount(SnapshotManager.DEFAULT_MIN_FLUSH_COUNT);
         }
-      }
-      if (latestSolidityNumShutDown > 0 && latestSolidityNumShutDown - block.getNum()
-          <= maxFlushCount) {
+      } else {
         revokingStore.setMaxFlushCount(SnapshotManager.DEFAULT_MIN_FLUSH_COUNT);
       }
-    } else {
-      revokingStore.setMaxFlushCount(SnapshotManager.DEFAULT_MIN_FLUSH_COUNT);
+    } catch (Throwable e) {
+      retractContractTriggers(block);
+      throw e;
+    } finally {
+      postedContractTriggerTraces.clear();
     }
   }
 
   private void switchFork(BlockCapsule newHead)
+      throws ValidateSignatureException, ContractValidateException, ContractExeException,
+      ValidateScheduleException, AccountResourceInsufficientException, TaposException,
+      TooBigTransactionException, TooBigTransactionResultException, DupTransactionException,
+      TransactionExpirationException, NonCommonBlockException, ReceiptCheckErrException,
+      VMIllegalException, ZksnarkException, BadBlockException, EventBloomException {
+    switchForkSolidNum = getDynamicPropertiesStore().getLatestSolidifiedBlockNum();
+    try {
+      doSwitchFork(newHead);
+    } finally {
+      switchForkSolidNum = Long.MAX_VALUE;
+    }
+    updateRevokingMaxSize(newHead);
+    revokingStore.buildSession().close();
+  }
+
+  private void doSwitchFork(BlockCapsule newHead)
       throws ValidateSignatureException, ContractValidateException, ContractExeException,
       ValidateScheduleException, AccountResourceInsufficientException, TaposException,
       TooBigTransactionException, TooBigTransactionResultException, DupTransactionException,
@@ -1208,6 +1233,7 @@ public class Manager {
 
           logger.warn("Failed to switch fork at block {}, restoring previous chain.",
               item.getId().getString(), switchException);
+          clearSolidityContractTriggerCache(item.getNum());
 
           first.stream()
               .filter(block -> !block.isProcessed())
@@ -1216,6 +1242,9 @@ public class Manager {
           while (!getDynamicPropertiesStore()
               .getLatestBlockHeaderHash()
               .equals(parentHash)) {
+            if (EventPluginLoader.getInstance().getVersion() == 0) {
+              reOrgContractTrigger();
+            }
             eraseBlock();
           }
 
@@ -1232,9 +1261,12 @@ public class Manager {
               restoreException.addSuppressed(switchException);
               logger.error("Failed to restore previous chain at block {}.",
                   khaosBlock.getId().getString(), restoreException);
+              clearSolidityContractTriggerCache(khaosBlock.getNum());
+              reAnnounceRestoredBlocks(second.subList(0, second.indexOf(khaosBlock)));
               throw restoreException;
             }
           }
+          reAnnounceRestoredBlocks(second);
           throw switchException;
         }
       }
@@ -1243,6 +1275,15 @@ public class Manager {
       reApplyBlockEvents(first);
     }
 
+  }
+
+  private void reAnnounceRestoredBlocks(List<KhaosBlock> restoredBlocks) {
+    if (CommonParameter.getInstance().isJsonRpcHttpFullNodeEnable()) {
+      restoredBlocks.forEach(block -> postLogsFilter(block.getBlk(), false, false));
+    }
+    if (EventPluginLoader.getInstance().getVersion() == 0) {
+      restoredBlocks.forEach(block -> postBlockTrigger(block.getBlk(), false));
+    }
   }
 
   private boolean isSameSig(TransactionCapsule tx1, TransactionCapsule tx2) {
@@ -1501,8 +1542,22 @@ public class Manager {
         .saveLatestBlockHeaderNumber(block.getNum());
     chainBaseManager.getDynamicPropertiesStore()
         .saveLatestBlockHeaderTimestamp(block.getTimeStamp());
+    updateRevokingMaxSize(block);
+    khaosDb.setMaxSize((int)
+        (chainBaseManager.getDynamicPropertiesStore().getLatestBlockHeaderNumber()
+            - chainBaseManager.getDynamicPropertiesStore().getLatestSolidifiedBlockNum()
+            + 1));
+    chainBaseManager.setLatestSaveBlockTime(System.currentTimeMillis());
+    Metrics.gaugeSet(MetricKeys.Gauge.HEADER_HEIGHT, block.getNum());
+    Metrics.gaugeSet(MetricKeys.Gauge.HEADER_TIME, block.getTimeStamp());
+  }
+
+  private void updateRevokingMaxSize(BlockCapsule block) {
+    long solidifiedNum = StrictMathWrapper.min(
+        chainBaseManager.getDynamicPropertiesStore().getLatestSolidifiedBlockNum(),
+        switchForkSolidNum);
     long maxSize = chainBaseManager.getDynamicPropertiesStore().getLatestBlockHeaderNumber()
-        - chainBaseManager.getDynamicPropertiesStore().getLatestSolidifiedBlockNum() + 1;
+        - solidifiedNum + 1;
     // A solid height jump flushes several heights at once, so keep the layers above the auto-stop
     // height until the persisted height reaches it. A fork switch applies several blocks under one
     // stop check, so it also holds at that height. The next check can then see the exact height.
@@ -1514,13 +1569,6 @@ public class Manager {
       }
     }
     revokingStore.setMaxSize((int) maxSize);
-    khaosDb.setMaxSize((int)
-        (chainBaseManager.getDynamicPropertiesStore().getLatestBlockHeaderNumber()
-            - chainBaseManager.getDynamicPropertiesStore().getLatestSolidifiedBlockNum()
-            + 1));
-    chainBaseManager.setLatestSaveBlockTime(System.currentTimeMillis());
-    Metrics.gaugeSet(MetricKeys.Gauge.HEADER_HEIGHT, block.getNum());
-    Metrics.gaugeSet(MetricKeys.Gauge.HEADER_TIME, block.getTimeStamp());
   }
 
   /**
@@ -1639,6 +1687,9 @@ public class Manager {
         && EventPluginLoader.getInstance().getVersion() == 0) {
       String blockHash = blockCap.getBlockId().toString();
       postContractTrigger(trace, false, blockHash);
+      if (eventPluginLoaded) {
+        postedContractTriggerTraces.add(trace);
+      }
     }
 
 
@@ -2558,6 +2609,11 @@ public class Manager {
       Args.getSolidityContractLogTriggerMap().remove(blockNum);
       Args.getSolidityContractEventTriggerMap().remove(blockNum);
     }
+  }
+
+  private void retractContractTriggers(BlockCapsule block) {
+    String blockHash = block.getBlockId().toString();
+    postedContractTriggerTraces.forEach(trace -> postContractTrigger(trace, true, blockHash));
   }
 
   private void postContractTrigger(final TransactionTrace trace, boolean remove, String blockHash) {
