@@ -634,7 +634,6 @@ public class Args extends CommonParameter {
     PARAMETER.openHistoryQueryWhenLiteFN = nc.isOpenHistoryQueryWhenLiteFN();
     PARAMETER.nodeMetricsEnable = nc.isMetricsEnable();
     PARAMETER.openPrintLog = nc.isOpenPrintLog();
-    PARAMETER.openTransactionSort = nc.isOpenTransactionSort();
     PARAMETER.blockCacheTimeout = nc.getBlockCacheTimeout();
     PARAMETER.zenTokenId = nc.getZenTokenId();
     PARAMETER.allowShieldedTransactionApi = nc.isAllowShieldedTransactionApi();

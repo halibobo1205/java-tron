@@ -249,8 +249,6 @@ public class ParameterTest {
     assertFalse(parameter.isHistoryBalanceLookup());
     parameter.setOpenPrintLog(false);
     assertFalse(parameter.isOpenPrintLog());
-    parameter.setOpenTransactionSort(false);
-    assertFalse(parameter.isOpenTransactionSort());
     parameter.setAllowAssetOptimization(1);
     assertEquals(1, parameter.getAllowAssetOptimization());
     parameter.setAllowAccountAssetOptimization(1);

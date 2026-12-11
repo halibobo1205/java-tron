@@ -38,7 +38,6 @@ public class NodeConfig {
   private int maxHttpConnectNumber = 50;
   private int minParticipationRate = 0;
   private boolean openPrintLog = true;
-  private boolean openTransactionSort = false;
   private int maxTps = 1000;
   private int maxBlockInvPerSecond = 10;
   private boolean openFullTcpDisconnect = false; //rename key
@@ -362,6 +361,11 @@ public class NodeConfig {
     if (section.hasPath("walletExtensionApi")) {
       logger.warn("Configuring [node.walletExtensionApi] has been removed and is ignored. "
           + "The WalletExtension gRPC service no longer exists.");
+    }
+
+    if (section.hasPath("openTransactionSort")) {
+      logger.warn("Configuring [node.openTransactionSort] has been removed and is ignored. "
+          + "Fee-based transaction ordering is no longer supported.");
     }
 
     // Legacy key fallback: node.allowShieldedTransactionApi wins fullNodeAllowShieldedTransaction
