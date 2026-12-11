@@ -151,7 +151,6 @@ public class ManagerMockTest {
       verify(balanceTraceStoreMock).updateCurrentTransactionStatus("SUCCESS");
       verify(balanceTraceStoreMock).resetCurrentTransactionTrace();
       assertTrue(trxCap.isInBlock());
-      Assert.assertEquals(100L, trxCap.getOrder());
       Assert.assertNull(trxCap.getTrxTrace());
     }
   }

@@ -1950,24 +1950,18 @@ public class ManagerTest extends BaseMethodTest {
       BlockCapsule block;
       if (discardDuringGeneration) {
         Assert.assertTrue(dbManager.pushTransaction(update));
-        boolean originalSort = Args.getInstance().isOpenTransactionSort();
-        Args.getInstance().setOpenTransactionSort(false);
-        try {
-          synchronized (dbManager) {
-            Param.Miner miner = Param.getInstance().new Miner(witnessKey,
-                ByteString.copyFrom(witness), ByteString.copyFrom(witness));
-            block = dbManager.generateBlock(miner, time + 3000, Long.MAX_VALUE);
-            Assert.assertNotNull(block);
-            Assert.assertEquals(1, block.getTransactions().size());
-            Assert.assertEquals(update.getTransactionId(),
-                block.getTransactions().get(0).getTransactionId());
-            Assert.assertTrue(dbManager.getRePushTransactions().isEmpty());
-            Assert.assertTrue("generateBlock discarded the held transaction before clearing its "
-                + "verification cache", held.isVerified());
-            dbManager.pushBlock(block);
-          }
-        } finally {
-          Args.getInstance().setOpenTransactionSort(originalSort);
+        synchronized (dbManager) {
+          Param.Miner miner = Param.getInstance().new Miner(witnessKey,
+              ByteString.copyFrom(witness), ByteString.copyFrom(witness));
+          block = dbManager.generateBlock(miner, time + 3000, Long.MAX_VALUE);
+          Assert.assertNotNull(block);
+          Assert.assertEquals(1, block.getTransactions().size());
+          Assert.assertEquals(update.getTransactionId(),
+              block.getTransactions().get(0).getTransactionId());
+          Assert.assertTrue(dbManager.getRePushTransactions().isEmpty());
+          Assert.assertTrue("generateBlock discarded the held transaction before clearing its "
+              + "verification cache", held.isVerified());
+          dbManager.pushBlock(block);
         }
       } else {
         Map<ByteString, String> keys = Maps.newHashMap();

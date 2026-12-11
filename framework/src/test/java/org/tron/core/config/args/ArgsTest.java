@@ -539,26 +539,45 @@ public class ArgsTest {
   }
 
   /**
-   * The removed node.walletExtensionApi key must stay harmless in operator configs:
-   * binding ignores it and fromConfig logs a removal warning. Lives here rather than
-   * NodeConfigTest because module jacoco reports only aggregate framework execution data.
+   * Removed node keys must stay harmless in operator configs: binding ignores them and
+   * fromConfig logs a removal warning. Lives here rather than NodeConfigTest because
+   * module jacoco reports only aggregate framework execution data.
    */
   @Test
   public void testRemovedWalletExtensionApiKeyWarnsWhenTrue() {
-    Assert.assertEquals(1, countWalletExtensionApiWarnings("node { walletExtensionApi = true }"));
+    Assert.assertEquals(1, countRemovedKeyWarnings("node { walletExtensionApi = true }",
+        "walletExtensionApi"));
   }
 
   @Test
   public void testRemovedWalletExtensionApiKeyWarnsWhenFalse() {
-    Assert.assertEquals(1, countWalletExtensionApiWarnings("node { walletExtensionApi = false }"));
+    Assert.assertEquals(1, countRemovedKeyWarnings("node { walletExtensionApi = false }",
+        "walletExtensionApi"));
   }
 
   @Test
   public void testNoWalletExtensionApiWarningWhenKeyAbsent() {
-    Assert.assertEquals(0, countWalletExtensionApiWarnings(""));
+    Assert.assertEquals(0, countRemovedKeyWarnings("", "walletExtensionApi"));
   }
 
-  private static long countWalletExtensionApiWarnings(String hocon) {
+  @Test
+  public void testRemovedOpenTransactionSortKeyWarnsWhenTrue() {
+    Assert.assertEquals(1, countRemovedKeyWarnings("node { openTransactionSort = true }",
+        "openTransactionSort"));
+  }
+
+  @Test
+  public void testRemovedOpenTransactionSortKeyWarnsWhenFalse() {
+    Assert.assertEquals(1, countRemovedKeyWarnings("node { openTransactionSort = false }",
+        "openTransactionSort"));
+  }
+
+  @Test
+  public void testNoOpenTransactionSortWarningWhenKeyAbsent() {
+    Assert.assertEquals(0, countRemovedKeyWarnings("", "openTransactionSort"));
+  }
+
+  private static long countRemovedKeyWarnings(String hocon, String key) {
     Config config = ConfigFactory.parseString(hocon)
         .withFallback(ConfigFactory.defaultReference());
     Logger logger = (Logger) LoggerFactory.getLogger(NodeConfig.class);
@@ -574,7 +593,7 @@ public class ArgsTest {
     return appender.list.stream()
         .filter(e -> e.getLevel() == Level.WARN)
         .filter(e -> e.getFormattedMessage()
-            .contains("[node.walletExtensionApi] has been removed and is ignored"))
+            .contains("[node." + key + "] has been removed and is ignored"))
         .count();
   }
 

@@ -569,9 +569,6 @@ public class CommonParameter {
   public boolean openPrintLog = true;
   @Getter
   @Setter
-  public boolean openTransactionSort = false;
-  @Getter
-  @Setter
   public long allowAccountAssetOptimization;
   @Getter
   @Setter
