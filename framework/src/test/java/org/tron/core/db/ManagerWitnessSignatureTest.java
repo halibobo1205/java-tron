@@ -42,6 +42,7 @@ import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.capsule.WitnessCapsule;
 import org.tron.core.consensus.ConsensusService;
+import org.tron.core.exception.P2pException;
 import org.tron.core.exception.UnLinkedBlockException;
 import org.tron.core.exception.ValidateSignatureException;
 import org.tron.core.net.TronNetDelegate;
@@ -58,6 +59,7 @@ import org.tron.protos.Protocol.Account;
 import org.tron.protos.Protocol.ReasonCode;
 import org.tron.protos.Protocol.Transaction.Contract.ContractType;
 import org.tron.protos.contract.AccountContract.AccountPermissionUpdateContract;
+import org.tron.protos.contract.BalanceContract.TransferContract;
 
 public class ManagerWitnessSignatureTest extends BaseMethodTest {
 
@@ -240,6 +242,42 @@ public class ManagerWitnessSignatureTest extends BaseMethodTest {
           ByteString.copyFrom(chainBaseManager.getAccountStore().get(witness.toByteArray())
               .getWitnessPermissionAddress()));
     }
+  }
+
+  @Test
+  public void restoresHeadWhenForkWitnessAccountIsMissingAfterRewind() throws Exception {
+    BlockCapsule parent = nextBlock(signer);
+    dbManager.pushBlock(parent);
+    ByteString newAccount = ByteString.copyFrom(replacement.getAddress());
+    BlockCapsule oldHead = blockCreatingAccount(parent, newAccount);
+    // Keep the head reversible in this single-witness fixture.
+    chainBaseManager.getDynamicPropertiesStore().saveLatestSolidifiedBlockNum(parent.getNum());
+    BlockCapsule fork = signedBlock(parent.getNum() + 1, parent.getBlockId(),
+        parent.getTimeStamp() + 3001, newAccount, replacement);
+    dbManager.pushBlock(fork);
+    assertTrue(chainBaseManager.getKhaosDb().containBlockInMiniStore(fork.getBlockId()));
+    BlockCapsule forkHead = signedBlock(fork.getNum() + 1, fork.getBlockId(),
+        parent.getTimeStamp() + 6000, newAccount, replacement);
+
+    assertThrows(ValidateSignatureException.class, () -> dbManager.pushBlock(forkHead));
+
+    assertEquals(oldHead.getBlockId(), chainBaseManager.getHeadBlockId());
+    assertEquals(oldHead.getBlockId(), chainBaseManager.getKhaosDb().getHeadId());
+    assertFalse(chainBaseManager.getKhaosDb().containBlockInMiniStore(fork.getBlockId()));
+    assertFalse(chainBaseManager.getKhaosDb().containBlockInMiniStore(forkHead.getBlockId()));
+    assertTrue(chainBaseManager.getAccountStore().has(newAccount.toByteArray()));
+  }
+
+  @Test
+  public void syncReportsMissingWitnessAccountAsBadBlock() {
+    BlockCapsule block = signedBlock(1, chainBaseManager.getHeadBlockId(), 1533529947000L,
+        ByteString.copyFrom(replacement.getAddress()), replacement);
+
+    P2pException thrown = assertThrows(P2pException.class,
+        () -> context.getBean(TronNetDelegate.class).processBlock(block, true));
+
+    assertEquals(P2pException.TypeEnum.BAD_BLOCK, thrown.getType());
+    assertRejected(block);
   }
 
   @Test
@@ -427,17 +465,29 @@ public class ManagerWitnessSignatureTest extends BaseMethodTest {
             ByteString.copyFrom(replacement.getAddress())))
         .addActives(AccountCapsule.createDefaultActivePermission(witness,
             chainBaseManager.getDynamicPropertiesStore())).build();
-    TransactionCapsule update = new TransactionCapsule(contract,
-        ContractType.AccountPermissionUpdateContract);
-    update.setReference(parent.getNum(), parent.getBlockId().getBytes());
-    update.setExpiration(parent.getTimeStamp() + 1_000_000L);
-    update.sign(owner.getPrivKeyBytes());
-    BlockCapsule oldHead = nextBlock(signer);
-    oldHead.addTransaction(update);
-    oldHead.setMerkleRoot();
-    oldHead.sign(signer.getPrivKeyBytes());
-    dbManager.pushBlock(oldHead);
-    return oldHead;
+    return pushBlockWithOwnerTransaction(parent, new TransactionCapsule(contract,
+        ContractType.AccountPermissionUpdateContract));
+  }
+
+  private BlockCapsule blockCreatingAccount(BlockCapsule parent, ByteString address)
+      throws Exception {
+    TransferContract contract = TransferContract.newBuilder().setOwnerAddress(witness)
+        .setToAddress(address).setAmount(1).build();
+    return pushBlockWithOwnerTransaction(parent,
+        new TransactionCapsule(contract, ContractType.TransferContract));
+  }
+
+  private BlockCapsule pushBlockWithOwnerTransaction(BlockCapsule parent,
+      TransactionCapsule transaction) throws Exception {
+    transaction.setReference(parent.getNum(), parent.getBlockId().getBytes());
+    transaction.setExpiration(parent.getTimeStamp() + 1_000_000L);
+    transaction.sign(owner.getPrivKeyBytes());
+    BlockCapsule block = nextBlock(signer);
+    block.addTransaction(transaction);
+    block.setMerkleRoot();
+    block.sign(signer.getPrivKeyBytes());
+    dbManager.pushBlock(block);
+    return block;
   }
 
   private void setWitnessPermission(ECKey key) {
@@ -455,7 +505,12 @@ public class ManagerWitnessSignatureTest extends BaseMethodTest {
   }
 
   private BlockCapsule signedBlock(long number, Sha256Hash parent, long time, ECKey key) {
-    BlockCapsule block = new BlockCapsule(number, parent, time, witness);
+    return signedBlock(number, parent, time, witness, key);
+  }
+
+  private BlockCapsule signedBlock(long number, Sha256Hash parent, long time,
+      ByteString witnessAddress, ECKey key) {
+    BlockCapsule block = new BlockCapsule(number, parent, time, witnessAddress);
     block.setMerkleRoot();
     block.sign(key.getPrivKeyBytes());
     return block;
