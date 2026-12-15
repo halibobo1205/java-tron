@@ -567,14 +567,10 @@ public class Wallet {
             .setMessage(ByteString.copyFromUtf8("Server busy.")).build();
       }
 
-      if (trxCacheEnable) {
-        if (dbManager.getTransactionIdCache().getIfPresent(txID) != null) {
-          logger.warn("Broadcast transaction {} has failed, it already exists.", txID);
-          return builder.setResult(false).setCode(response_code.DUP_TRANSACTION_ERROR)
-              .setMessage(ByteString.copyFromUtf8("Transaction already exists.")).build();
-        } else {
-          dbManager.getTransactionIdCache().put(txID, true);
-        }
+      if (trxCacheEnable && dbManager.getTransactionIdCache().getIfPresent(txID) != null) {
+        logger.warn("Broadcast transaction {} has failed, it already exists.", txID);
+        return builder.setResult(false).setCode(response_code.DUP_TRANSACTION_ERROR)
+            .setMessage(ByteString.copyFromUtf8("Transaction already exists.")).build();
       }
 
       if (chainBaseManager.getDynamicPropertiesStore().supportVM()) {
@@ -596,6 +592,9 @@ public class Wallet {
             .setMessage(ByteString.copyFromUtf8(
                 "Transaction was rejected locally."))
             .build();
+      }
+      if (trxCacheEnable) {
+        dbManager.getTransactionIdCache().put(txID, true);
       }
       TransactionMessage message = new TransactionMessage(trx.getInstance().toByteArray());
       int num = tronNetService.fastBroadcastTransaction(message);

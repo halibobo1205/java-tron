@@ -445,6 +445,8 @@ public class WalletMockTest {
         result.getMessage().toStringUtf8());
     Mockito.verify(manager, Mockito.times(1)).pushTransaction(any());
     Mockito.verify(tronNetService, Mockito.never()).fastBroadcastTransaction(any());
+    assertNull(transactionIdCache.getIfPresent(
+        new TransactionCapsule(transaction).getTransactionId()));
   }
 
   @Test
