@@ -294,6 +294,39 @@ public class BlockCapsuleTest {
   }
 
   @Test
+  public void shouldRejectShortWitnessSignatureRegardlessOfStrictValidation() {
+    DynamicPropertiesStore dps = mock(DynamicPropertiesStore.class);
+    AccountStore accountStore = mock(AccountStore.class);
+
+    for (int length : new int[]{0, 32, 64}) {
+      BlockHeader shortHeader = blockCapsule0.getInstance().getBlockHeader().toBuilder()
+          .setWitnessSignature(ByteString.copyFrom(new byte[length])).build();
+      BlockCapsule shortBlock = new BlockCapsule(blockCapsule0.getInstance().toBuilder()
+          .setBlockHeader(shortHeader).build());
+      for (boolean strict : new boolean[]{false, true}) {
+        when(dps.allowStrictEcdsaValidation()).thenReturn(strict);
+        Assert.assertThrows(ValidateSignatureException.class,
+            () -> shortBlock.validateSignature(dps, accountStore));
+      }
+    }
+  }
+
+  @Test
+  public void shouldRejectWitnessWithoutAccount() throws Exception {
+    String key = PublicMethod.getRandomPrivateKey();
+    byte[] witnessAddress = PublicMethod.getAddressByteByPrivateKey(key);
+    BlockCapsule block = new BlockCapsule(4, Sha256Hash.ZERO_HASH, 6789,
+        ByteString.copyFrom(witnessAddress));
+    block.sign(ByteArray.fromHexString(key));
+    DynamicPropertiesStore dps = mock(DynamicPropertiesStore.class);
+    when(dps.getAllowMultiSign()).thenReturn(1L);
+    AccountStore accountStore = mock(AccountStore.class);
+    when(accountStore.get(witnessAddress)).thenReturn(null);
+
+    Assert.assertFalse(block.validateSignature(dps, accountStore));
+  }
+
+  @Test
   public void shouldGateStrictWitnessSignatureRecovery() throws Exception {
     byte[] infinityAddress =
         ByteArray.fromHexString("41dcc703c0e500b653ca82273b7bfad8045d85a470");

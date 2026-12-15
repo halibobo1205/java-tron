@@ -185,8 +185,8 @@ public class BlockCapsule implements ProtoCapsule<Block> {
     try {
       ByteString witnessSignature = block.getBlockHeader().getWitnessSignature();
       boolean strictEcdsaValidation = dynamicPropertiesStore.allowStrictEcdsaValidation();
-      if (strictEcdsaValidation
-          && !SignUtils.isValidLength(witnessSignature.size())) {
+      if (witnessSignature.size() < PER_SIGN_LENGTH
+          || (strictEcdsaValidation && !SignUtils.isValidLength(witnessSignature.size()))) {
         throw new ValidateSignatureException("Invalid ECDSA signature format");
       }
       byte[] sigAddress = SignUtils.signatureToAddress(getRawHash().getBytes(),
@@ -197,9 +197,9 @@ public class BlockCapsule implements ProtoCapsule<Block> {
       if (dynamicPropertiesStore.getAllowMultiSign() != 1) {
         return Arrays.equals(sigAddress, witnessAccountAddress);
       } else {
-        byte[] witnessPermissionAddress = accountStore.get(witnessAccountAddress)
-            .getWitnessPermissionAddress();
-        return Arrays.equals(sigAddress, witnessPermissionAddress);
+        AccountCapsule witnessAccount = accountStore.get(witnessAccountAddress);
+        return witnessAccount != null
+            && Arrays.equals(sigAddress, witnessAccount.getWitnessPermissionAddress());
       }
 
     } catch (SignatureException e) {
