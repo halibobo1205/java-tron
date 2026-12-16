@@ -1,9 +1,13 @@
 package org.tron.core.db2;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
 import java.lang.reflect.Constructor;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Random;
 import org.junit.Test;
 import org.tron.common.BaseMethodTest;
 import org.tron.core.db2.core.Snapshot;
@@ -159,6 +163,36 @@ public class SnapshotImplTest extends BaseMethodTest {
     assertEquals(new String("value32".getBytes()), new String(s3));
     byte[] s4 = from2.get("key4".getBytes());
     assertEquals(new String("value4".getBytes()), new String(s4));
+  }
+
+  @Test
+  public void testGetAcrossLayers() throws Exception {
+    SnapshotRoot root = new SnapshotRoot(tronDatabase.getDb());
+    Map<String, byte[]> expected = new HashMap<>();
+    for (int i = 0; i < 50; i++) {
+      byte[] value = ("root" + i).getBytes();
+      root.put(("k" + i).getBytes(), value);
+      expected.put("k" + i, value);
+    }
+    Random random = new Random(1);
+    Snapshot head = root;
+    for (int layer = 0; layer < 30; layer++) {
+      head = getSnapshotImplIns(head);
+      for (int i = 0; i < 10; i++) {
+        String key = "k" + random.nextInt(80);
+        if (random.nextInt(4) == 0) {
+          head.remove(key.getBytes());
+          expected.remove(key);
+        } else {
+          byte[] value = (layer + "-" + i).getBytes();
+          head.put(key.getBytes(), value);
+          expected.put(key, value);
+        }
+      }
+      for (int i = 0; i < 100; i++) {
+        assertArrayEquals(expected.get("k" + i), head.get(("k" + i).getBytes()));
+      }
+    }
   }
 
   /**
