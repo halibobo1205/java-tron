@@ -35,6 +35,7 @@ public class Chainbase implements IRevokingDB {
   private ThreadLocal<Cursor> cursor = new ThreadLocal<>();
   private ThreadLocal<Long> offset = new ThreadLocal<>();
   private Snapshot head;
+  private volatile Snapshot flushing;
 
   public Chainbase(Snapshot head) {
     this.head = head;
@@ -83,7 +84,8 @@ public class Chainbase implements IRevokingDB {
 
         if (offset.get() >= 0) {
           Snapshot tmp = head;
-          for (int i = 0; i < offset.get() && tmp != tmp.getRoot(); i++) {
+          Snapshot oldest = flushing;
+          for (int i = 0; i < offset.get() && tmp != tmp.getRoot() && tmp != oldest; i++) {
             tmp = tmp.getPrevious();
           }
           return tmp;
@@ -101,6 +103,10 @@ public class Chainbase implements IRevokingDB {
 
   public synchronized void setHead(Snapshot head) {
     this.head = head;
+  }
+
+  void setFlushing(Snapshot flushing) {
+    this.flushing = flushing;
   }
 
   /**
@@ -283,7 +289,7 @@ public class Chainbase implements IRevokingDB {
       return Collections.emptySet();
     }
 
-    Set<byte[]> result = new HashSet<>();
+    Set<WrappedByteArray> result = new HashSet<>();
     Snapshot snapshot = head;
     long tmp = limit;
     for (; tmp > 0 && snapshot.getPrevious() != null; snapshot = snapshot.getPrevious()) {
@@ -292,19 +298,22 @@ public class Chainbase implements IRevokingDB {
         Streams.stream(((SnapshotImpl) snapshot).db)
             .map(Map.Entry::getValue)
             .map(Value::getBytes)
+            .map(WrappedByteArray::of)
             .forEach(result::add);
       }
     }
 
     if (snapshot.getPrevious() == null && tmp != 0) {
+      Set<byte[]> persisted = Collections.emptySet();
       if (((SnapshotRoot) head.getRoot()).db.getClass() == LevelDB.class) {
-        result.addAll(((LevelDB) ((SnapshotRoot) snapshot).db).getDb().getlatestValues(tmp));
+        persisted = ((LevelDB) ((SnapshotRoot) snapshot).db).getDb().getlatestValues(limit);
       } else if (((SnapshotRoot) head.getRoot()).db.getClass() == RocksDB.class) {
-        result.addAll(((RocksDB) ((SnapshotRoot) snapshot).db).getDb().getlatestValues(tmp));
+        persisted = ((RocksDB) ((SnapshotRoot) snapshot).db).getDb().getlatestValues(limit);
       }
+      persisted.stream().map(WrappedByteArray::of).forEach(result::add);
     }
 
-    return result;
+    return result.stream().map(WrappedByteArray::getBytes).collect(Collectors.toSet());
   }
 
   // for accout-trace

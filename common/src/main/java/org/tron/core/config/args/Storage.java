@@ -71,6 +71,10 @@ public class Storage {
 
   @Getter
   @Setter
+  private boolean asyncFlush;
+
+  @Getter
+  @Setter
   private boolean contractParseSwitch;
 
   @Getter

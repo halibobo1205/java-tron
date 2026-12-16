@@ -118,6 +118,13 @@ public class StorageConfigTest {
   }
 
   @Test
+  public void testSnapshotAsyncFlush() {
+    assertFalse(StorageConfig.fromConfig(withRef("")).getSnapshot().isAsyncFlush());
+    assertTrue(StorageConfig.fromConfig(withRef("storage.snapshot.asyncFlush = true"))
+        .getSnapshot().isAsyncFlush());
+  }
+
+  @Test
   public void testTxCacheEstimatedClampedBelowMin() {
     StorageConfig sc = StorageConfig.fromConfig(
         withRef("storage.txCache.estimatedTransactions = 50"));

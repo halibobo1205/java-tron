@@ -16,12 +16,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import javax.annotation.PostConstruct;
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -75,6 +78,11 @@ public class SnapshotManager implements RevokingDatabase {
   private ScheduledExecutorService pruneCheckpointThread = null;
   private final String pruneName = "checkpoint-prune";
 
+  private boolean asyncFlush = false;
+  private ExecutorService flushWorker = null;
+  private final String flushWorkerName = "flush-worker";
+  private PendingFlush pendingFlush = null;
+
   @Autowired
   @Setter
   @Getter
@@ -91,6 +99,10 @@ public class SnapshotManager implements RevokingDatabase {
   @PostConstruct
   public void init() {
     checkpointVersion = CommonParameter.getInstance().getStorage().getCheckpointVersion();
+    asyncFlush = CommonParameter.getInstance().getStorage().isAsyncFlush();
+    if (asyncFlush) {
+      flushWorker = ExecutorServiceManager.newSingleThreadExecutor(flushWorkerName);
+    }
     // prune checkpoint
     if (isV2Open()) {
       pruneCheckpointThread = ExecutorServiceManager.newSingleThreadScheduledExecutor(pruneName);
@@ -125,6 +137,10 @@ public class SnapshotManager implements RevokingDatabase {
     boolean disableOnExit = disabled && forceEnable;
     if (forceEnable) {
       disabled = false;
+    }
+
+    if (pendingFlush != null && pendingFlush.isDone()) {
+      completePendingFlush();
     }
 
     if (size > maxSize.get() && !hitDown) {
@@ -268,6 +284,8 @@ public class SnapshotManager implements RevokingDatabase {
 
   @Override
   public void shutdown() {
+    drainPendingFlush();
+    ExecutorServiceManager.shutdownAndAwaitTermination(flushWorker, flushWorkerName);
     ExecutorServiceManager.shutdownAndAwaitTermination(pruneCheckpointThread, pruneName);
     flushServices.forEach((key, value) -> ExecutorServiceManager.shutdownAndAwaitTermination(value,
         "flush-service-" + key));
@@ -290,6 +308,10 @@ public class SnapshotManager implements RevokingDatabase {
     for (Chainbase db : dbs) {
       futures.add(flushServices.get(db.getDbName()).submit(() -> refreshOne(db)));
     }
+    awaitAll(futures);
+  }
+
+  private void awaitAll(List<ListenableFuture<?>> futures) {
     Future<?> future = Futures.allAsList(futures);
     try {
       future.get();
@@ -332,6 +354,10 @@ public class SnapshotManager implements RevokingDatabase {
     }
 
     if (shouldBeRefreshed()) {
+      if (asyncFlush) {
+        flushAsync();
+        return;
+      }
       try {
         long start = System.currentTimeMillis();
         if (!isV2Open()) {
@@ -348,43 +374,132 @@ public class SnapshotManager implements RevokingDatabase {
             System.currentTimeMillis() - checkPointEnd
         );
       } catch (TronDBException | TronError e) {
-        logger.error(" Find fatal error, program will be exited soon.", e);
-        hitDown = true;
-        throw ExitManager.requestExit(new TronError(e, TronError.ErrCode.DB_FLUSH));
+        throw fatalFlushError(e);
       }
     }
   }
 
+  private TronError fatalFlushError(Throwable e) {
+    logger.error(" Find fatal error, program will be exited soon.", e);
+    hitDown = true;
+    return ExitManager.requestExit(new TronError(e, TronError.ErrCode.DB_FLUSH));
+  }
+
+  private void flushAsync() {
+    long start = System.currentTimeMillis();
+    completePendingFlush();
+    long waited = System.currentTimeMillis() - start;
+    if (waited > 0) {
+      logger.info("Wait for previous async flush cost: {} ms.", waited);
+    }
+    if (flushCount == 0) {
+      return;
+    }
+
+    List<FrozenLayers> frozen = dbs.stream()
+        .filter(db -> !Snapshot.isRoot(db.getHead()))
+        .map(db -> new FrozenLayers(db, oldestLayers(db)))
+        .collect(Collectors.toList());
+    frozen.forEach(FrozenLayers::markFlushing);
+    try {
+      pendingFlush = new PendingFlush(flushWorker.submit(() -> writeFrozen(frozen)), frozen);
+    } catch (RejectedExecutionException e) {
+      throw fatalFlushError(e);
+    }
+    flushCount = 0;
+  }
+
+  private void writeFrozen(List<FrozenLayers> frozen) {
+    try {
+      long start = System.currentTimeMillis();
+      if (!isV2Open()) {
+        deleteCheckpoint();
+      }
+      Map<WrappedByteArray, WrappedByteArray> batch = new HashMap<>();
+      frozen.forEach(f -> collectCheckpoint(batch, f.root.getDbName(), f.layers));
+      writeCheckpoint(batch);
+
+      long checkPointEnd = System.currentTimeMillis();
+      awaitAll(frozen.stream()
+          .map(f -> flushServices.get(f.root.getDbName()).submit(() -> f.root.merge(f.layers)))
+          .collect(Collectors.toList()));
+      long end = System.currentTimeMillis();
+      logger.info("Async flush cost: {} ms, create checkpoint cost: {} ms, refresh cost: {} ms.",
+          end - start, checkPointEnd - start, end - checkPointEnd);
+    } catch (Throwable t) {
+      throw fatalFlushError(t);
+    }
+  }
+
+  private void completePendingFlush() {
+    if (pendingFlush == null) {
+      return;
+    }
+    try {
+      pendingFlush.future.get();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw fatalFlushError(e);
+    } catch (ExecutionException e) {
+      throw ExitManager.findTronError(e).orElseGet(() -> fatalFlushError(e));
+    }
+    pendingFlush.frozen.forEach(FrozenLayers::unlink);
+    pendingFlush = null;
+  }
+
+  private synchronized void drainPendingFlush() {
+    try {
+      completePendingFlush();
+    } catch (TronError e) {
+      logger.error("Pending flush failed, close without unlinking its layers.", e);
+    }
+  }
+
+  private List<Snapshot> oldestLayers(Chainbase db) {
+    List<Snapshot> layers = new ArrayList<>(flushCount);
+    Snapshot next = db.getHead().getRoot();
+    for (int i = 0; i < flushCount; ++i) {
+      next = next.getNext();
+      layers.add(next);
+    }
+    return layers;
+  }
+
   public void createCheckpoint() {
-    TronDatabase<byte[]> checkPointStore = null;
     try {
       Map<WrappedByteArray, WrappedByteArray> batch = new HashMap<>();
       for (Chainbase db : dbs) {
-        Snapshot head = db.getHead();
-        if (Snapshot.isRoot(head)) {
+        if (Snapshot.isRoot(db.getHead())) {
           return;
         }
-
-        String dbName = db.getDbName();
-
-        if (Objects.equals(dbName, "trans-cache")) {
-          // trans-cache is deprecated
-          continue;
-        }
-
-        Snapshot next = head.getRoot();
-        for (int i = 0; i < flushCount; ++i) {
-          next = next.getNext();
-          SnapshotImpl snapshot = (SnapshotImpl) next;
-          DB<Key, Value> keyValueDB = snapshot.getDb();
-          for (Map.Entry<Key, Value> e : keyValueDB) {
-            Key k = e.getKey();
-            Value v = e.getValue();
-            batch.put(WrappedByteArray.of(Bytes.concat(simpleEncode(dbName), k.getBytes())),
-                WrappedByteArray.of(v.encode()));
-          }
-        }
+        collectCheckpoint(batch, db.getDbName(), oldestLayers(db));
       }
+      writeCheckpoint(batch);
+    } catch (Exception e) {
+      throw new TronDBException(e);
+    }
+  }
+
+  private void collectCheckpoint(Map<WrappedByteArray, WrappedByteArray> batch, String dbName,
+      List<Snapshot> layers) {
+    if (Objects.equals(dbName, "trans-cache")) {
+      // trans-cache is deprecated
+      return;
+    }
+    for (Snapshot layer : layers) {
+      DB<Key, Value> keyValueDB = ((SnapshotImpl) layer).getDb();
+      for (Map.Entry<Key, Value> e : keyValueDB) {
+        Key k = e.getKey();
+        Value v = e.getValue();
+        batch.put(WrappedByteArray.of(Bytes.concat(simpleEncode(dbName), k.getBytes())),
+            WrappedByteArray.of(v.encode()));
+      }
+    }
+  }
+
+  private void writeCheckpoint(Map<WrappedByteArray, WrappedByteArray> batch) {
+    TronDatabase<byte[]> checkPointStore = null;
+    try {
       if (isV2Open()) {
         String dbName = String.valueOf(System.currentTimeMillis());
         checkPointStore = getCheckpointDB(dbName);
@@ -395,9 +510,6 @@ public class SnapshotManager implements RevokingDatabase {
       checkPointStore.updateByBatch(batch.entrySet().stream()
               .map(e -> Maps.immutableEntry(e.getKey().getBytes(), e.getValue().getBytes()))
               .collect(HashMap::new, (m, k) -> m.put(k.getKey(), k.getValue()), HashMap::putAll));
-
-    } catch (Exception e) {
-      throw new TronDBException(e);
     } finally {
       if (isV2Open() && checkPointStore != null) {
         checkPointStore.close();
@@ -561,6 +673,49 @@ public class SnapshotManager implements RevokingDatabase {
     System.arraycopy(length, 0, r, 0, 4);
     System.arraycopy(bytes, 0, r, 4, bytes.length);
     return r;
+  }
+
+  @AllArgsConstructor
+  private static class PendingFlush {
+
+    private final Future<?> future;
+    private final List<FrozenLayers> frozen;
+
+    private boolean isDone() {
+      return future.isDone();
+    }
+  }
+
+  private static class FrozenLayers {
+
+    private final Chainbase db;
+    private final SnapshotRoot root;
+    private final List<Snapshot> layers;
+    private final Snapshot newest;
+
+    private FrozenLayers(Chainbase db, List<Snapshot> layers) {
+      this.db = db;
+      this.root = (SnapshotRoot) db.getHead().getRoot();
+      this.layers = layers;
+      this.newest = layers.get(layers.size() - 1);
+    }
+
+    private void markFlushing() {
+      db.setFlushing(newest);
+    }
+
+    private void unlink() {
+      if (root.getSolidity() == newest) {
+        root.resetSolidity();
+      }
+      if (db.getHead() == newest) {
+        db.setHead(root);
+      } else {
+        newest.getNext().setPrevious(root);
+        root.setNext(newest.getNext());
+      }
+      db.setFlushing(null);
+    }
   }
 
   @Slf4j(topic = "DB")

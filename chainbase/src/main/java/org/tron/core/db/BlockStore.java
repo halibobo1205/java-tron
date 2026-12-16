@@ -43,7 +43,10 @@ public class BlockStore extends TronStoreWithRevoking<BlockCapsule> {
   }
 
   public List<BlockCapsule> getBlockByLatestNum(long getNum) {
-    return pack(revokingDB.getlatestValues(getNum));
+    List<BlockCapsule> blocks = pack(revokingDB.getlatestValues(getNum));
+    int size = blocks.size();
+    return getNum > 0 && size > getNum
+        ? blocks.subList(size - (int) getNum, size) : blocks;
   }
 
   private List<BlockCapsule> pack(Set<byte[]> values) {

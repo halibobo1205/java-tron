@@ -231,6 +231,7 @@ public class Args extends CommonParameter {
     PARAMETER.storage.setEstimatedBlockTransactions(sc.getTxCache().getEstimatedTransactions());
     PARAMETER.storage.setTxCacheInitOptimization(sc.getTxCache().isInitOptimization());
     PARAMETER.storage.setMaxFlushCount(sc.getSnapshot().getMaxFlushCount());
+    PARAMETER.storage.setAsyncFlush(sc.getSnapshot().isAsyncFlush());
 
     // RocksDB settings
     StorageConfig.DbSettingsConfig dbs = sc.getDbSettings();
@@ -1190,6 +1191,7 @@ public class Args extends CommonParameter {
     logger.info("************************ DB config *************************");
     logger.info("DB engine : {}", parameter.getStorage().getDbEngine());
     logger.info("Snapshot max flush count: {}", parameter.getStorage().getMaxFlushCount());
+    logger.info("Snapshot async flush: {}", parameter.getStorage().isAsyncFlush());
     logger.info("***************************************************************");
     logger.info("************************ shutDown config *************************");
     logger.info("ShutDown blockTime  : {}", parameter.getShutdownBlockTime());

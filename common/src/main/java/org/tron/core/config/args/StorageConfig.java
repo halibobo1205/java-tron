@@ -129,6 +129,7 @@ public class StorageConfig {
   public static class SnapshotConfig {
 
     private int maxFlushCount = 1;
+    private boolean asyncFlush = false;
 
     // Reject out-of-range values. Mirrors develop Storage.getSnapshotMaxFlushCountFromConfig.
     void postProcess() {
