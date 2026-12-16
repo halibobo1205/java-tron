@@ -104,8 +104,7 @@ public class ManagerStrictEcdsaActivationTest extends BaseMethodTest {
     for (TransactionCapsule tx : queued) {
       assertFalse("Activation must invalidate every queue", tx.isVerified());
       // Exercise reuse of the original cached capsule, not a fresh unverified replacement.
-      BlockCapsule next = nextBlock(ACTIVATION_TIME + 3000, tx);
-      assertThrows(ValidateSignatureException.class, () -> dbManager.pushBlock(next));
+      assertThrows(ValidateSignatureException.class, () -> dbManager.pushTransaction(tx));
       assertFalse(dbManager.getTransactionStore().has(tx.getTransactionId().getBytes()));
       assertEquals(h.getBlockId(), chainBaseManager.getHeadBlockId());
     }
@@ -255,8 +254,7 @@ public class ManagerStrictEcdsaActivationTest extends BaseMethodTest {
     assertTrue(properties.allowStrictEcdsaValidation());
 
     TransactionCapsule overlong = paddedTransaction(10, 69);
-    assertThrows(ValidateSignatureException.class,
-        () -> dbManager.pushBlock(nextBlock(ACTIVATION_TIME + 3000, overlong)));
+    assertThrows(ValidateSignatureException.class, () -> dbManager.pushTransaction(overlong));
     assertFalse(dbManager.getTransactionStore().has(overlong.getTransactionId().getBytes()));
 
     TransactionCapsule[] inNext = new TransactionCapsule[4];

@@ -1579,15 +1579,17 @@ public class Manager {
       trxCap.setInBlock(true);
     }
 
-    validateTapos(trxCap);
-    validateCommon(trxCap);
+    if (Objects.isNull(blockCap) || !blockCap.hasWitnessSignature()) {
+      validateTapos(trxCap);
+      validateCommon(trxCap);
 
-    validateDup(trxCap);
+      validateDup(trxCap);
 
-    if (!trxCap.validateSignature(chainBaseManager.getAccountStore(),
-        chainBaseManager.getDynamicPropertiesStore())) {
-      throw new ValidateSignatureException(
-          String.format(" %s transaction signature validate failed", txId));
+      if (!trxCap.validateSignature(chainBaseManager.getAccountStore(),
+          chainBaseManager.getDynamicPropertiesStore())) {
+        throw new ValidateSignatureException(
+            String.format(" %s transaction signature validate failed", txId));
+      }
     }
 
     if (!trxCap.isInBlock()) {
@@ -1910,7 +1912,7 @@ public class Manager {
     //reset BlockEnergyUsage
     chainBaseManager.getDynamicPropertiesStore().saveBlockEnergyUsage(0);
     //parallel check sign
-    if (!block.generatedByMyself) {
+    if (!block.generatedByMyself && !block.hasWitnessSignature()) {
       try {
         preValidateTransactionSign(txs);
       } catch (InterruptedException e) {

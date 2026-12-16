@@ -186,8 +186,8 @@ public class ManagerMockTest {
       verify(trace).init(blockCapMock, false);
       verify(trace).exec();
       verify(trace).finalization();
-      // The second call selects the log label only after processing exceeds 100 ms.
-      verify(blockCapMock, times(2)).hasWitnessSignature();
+      // The third call selects the log label only after processing exceeds 100 ms.
+      verify(blockCapMock, times(3)).hasWitnessSignature();
       verify(transactionStoreMock).put(transactionId.getBytes(), trxCap);
       verify(balanceTraceStoreMock).initCurrentTransactionBalanceTrace(trxCap);
       verify(balanceTraceStoreMock).updateCurrentTransactionStatus("SUCCESS");
