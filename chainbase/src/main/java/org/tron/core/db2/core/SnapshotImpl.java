@@ -45,10 +45,11 @@ public class SnapshotImpl extends AbstractSnapshot<Key, Value> {
 
   private byte[] get(Snapshot head, byte[] key) {
     Snapshot snapshot = head;
+    Key target = Key.of(key);
     Value value;
 
     while (Snapshot.isImpl(snapshot)) {
-      if ((value = ((SnapshotImpl) snapshot).db.get(Key.of(key))) != null) {
+      if ((value = ((SnapshotImpl) snapshot).db.get(target)) != null) {
         return value.getBytes();
       }
 
