@@ -34,30 +34,54 @@ public class BlockStoreLatestBlocksTest extends BaseMethodTest {
   public void latestBlocksStayDistinctWhenTheRootAlreadyHoldsAWalkedLayer() {
     putBlock(1);
     putBlock(2);
-    BlockCapsule third = newBlock(3);
-    try (ISession session = snapshots.buildSession()) {
-      blocks.put(third.getBlockId().getBytes(), third);
-      session.commit();
-    }
-    ((Chainbase) blocks.getRevokingDB()).getHead().getRoot()
-        .put(third.getBlockId().getBytes(), third.getData());
+    putInRoot(putInLayer(3));
 
     assertEquals(Arrays.asList(1L, 2L, 3L), latestNumbers(3));
   }
 
   @Test
-  public void latestBlocksAreTrimmedToTheRequestedCount() {
+  public void latestBlocksStayDistinctWhenTheRootHoldsOnlyTheOldestWalkedLayers() {
     for (long number = 1; number <= 3; number++) {
       putBlock(number);
     }
-    for (long number = 4; number <= 5; number++) {
-      try (ISession session = snapshots.buildSession()) {
-        putBlock(number);
-        session.commit();
-      }
-    }
+    BlockCapsule fourth = putInLayer(4);
+    BlockCapsule fifth = putInLayer(5);
+    putInLayer(6);
+    putInRoot(fourth);
+    putInRoot(fifth);
 
+    assertEquals(Arrays.asList(4L, 5L, 6L), latestNumbers(3));
+    assertEquals(Arrays.asList(3L, 4L, 5L, 6L), latestNumbers(4));
+    assertEquals(Arrays.asList(2L, 3L, 4L, 5L, 6L), latestNumbers(5));
+  }
+
+  @Test
+  public void latestBlocksStayConsecutiveWhenTheRootHoldsBlocksNewerThanTheWalkedLayer() {
+    for (long number = 1; number <= 3; number++) {
+      putBlock(number);
+    }
+    putInRoot(putInLayer(4));
+    putInRoot(newBlock(5));
+    putInRoot(newBlock(6));
+
+    assertEquals(Arrays.asList(5L, 6L), latestNumbers(2));
+    assertEquals(Arrays.asList(4L, 5L, 6L), latestNumbers(3));
+    assertEquals(Arrays.asList(3L, 4L, 5L, 6L), latestNumbers(4));
+    assertEquals(Arrays.asList(1L, 2L, 3L, 4L, 5L, 6L), latestNumbers(6));
+  }
+
+  @Test
+  public void latestValuesTakeOnlyTheMissingCountFromTheRoot() {
+    for (long number = 1; number <= 3; number++) {
+      putBlock(number);
+    }
+    putInLayer(4);
+    putInLayer(5);
+
+    assertEquals(3, blocks.getRevokingDB().getlatestValues(3).size());
     assertEquals(Arrays.asList(3L, 4L, 5L), latestNumbers(3));
+    assertEquals(4, blocks.getRevokingDB().getlatestValues(4).size());
+    assertEquals(Arrays.asList(2L, 3L, 4L, 5L), latestNumbers(4));
   }
 
   @Test
@@ -79,6 +103,20 @@ public class BlockStoreLatestBlocksTest extends BaseMethodTest {
   private void putBlock(long number) {
     BlockCapsule block = newBlock(number);
     blocks.put(block.getBlockId().getBytes(), block);
+  }
+
+  private BlockCapsule putInLayer(long number) {
+    BlockCapsule block = newBlock(number);
+    try (ISession session = snapshots.buildSession()) {
+      blocks.put(block.getBlockId().getBytes(), block);
+      session.commit();
+    }
+    return block;
+  }
+
+  private void putInRoot(BlockCapsule block) {
+    ((Chainbase) blocks.getRevokingDB()).getHead().getRoot()
+        .put(block.getBlockId().getBytes(), block.getData());
   }
 
   private static BlockCapsule newBlock(long number) {
