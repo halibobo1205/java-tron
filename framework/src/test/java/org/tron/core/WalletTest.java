@@ -1299,6 +1299,47 @@ public class WalletTest extends BaseTest {
   }
 
   @Test
+  public void testConstantCallRejectsOversizedOwner() throws ContractValidateException {
+    SmartContractOuterClass.TriggerSmartContract call =
+        SmartContractOuterClass.TriggerSmartContract.newBuilder()
+            .setOwnerAddress(ByteString.copyFrom(new byte[33]))
+            .setContractAddress(ByteString.copyFrom(new byte[21]))
+            .build();
+    TransactionCapsule callCap = wallet.createTransactionCapsule(call,
+        ContractType.TriggerSmartContract);
+    ContractValidateException callEx = Assert.assertThrows(ContractValidateException.class,
+        () -> wallet.callConstantContract(callCap, GrpcAPI.TransactionExtention.newBuilder(),
+            GrpcAPI.Return.newBuilder(), false));
+    Assert.assertEquals("owner_address must not exceed 32 bytes, got 33", callEx.getMessage());
+
+    SmartContractOuterClass.TriggerSmartContract limit =
+        SmartContractOuterClass.TriggerSmartContract.newBuilder()
+            .setOwnerAddress(ByteString.copyFrom(new byte[32]))
+            .setContractAddress(ByteString.copyFrom(new byte[21]))
+            .build();
+    TransactionCapsule limitCap = wallet.createTransactionCapsule(limit,
+        ContractType.TriggerSmartContract);
+    try {
+      wallet.callConstantContract(limitCap, GrpcAPI.TransactionExtention.newBuilder(),
+          GrpcAPI.Return.newBuilder(), false);
+    } catch (Exception e) {
+      Assert.assertFalse(String.valueOf(e.getMessage())
+          .startsWith("owner_address must not exceed"));
+    }
+
+    SmartContractOuterClass.TriggerSmartContract deploy =
+        SmartContractOuterClass.TriggerSmartContract.newBuilder()
+            .setOwnerAddress(ByteString.copyFrom(new byte[33]))
+            .build();
+    TransactionCapsule deployCap = wallet.createTransactionCapsule(deploy,
+        ContractType.TriggerSmartContract);
+    ContractValidateException deployEx = Assert.assertThrows(ContractValidateException.class,
+        () -> wallet.triggerConstantContract(deploy, deployCap,
+            GrpcAPI.TransactionExtention.newBuilder(), GrpcAPI.Return.newBuilder()));
+    Assert.assertEquals("owner_address must not exceed 32 bytes, got 33", deployEx.getMessage());
+  }
+
+  @Test
   @SneakyThrows
   public void testEstimateEnergy() {
     dbManager.getDynamicPropertiesStore().put("ALLOW_TVM_TRANSFER_TRC10".getBytes(),

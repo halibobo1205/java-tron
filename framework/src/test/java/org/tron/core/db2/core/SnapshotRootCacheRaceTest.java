@@ -564,6 +564,34 @@ public class SnapshotRootCacheRaceTest {
     assertArrayEquals(OLD, cached.getBytes());
   }
 
+  @Test
+  public void oversizedKeyMissIsNotCached() throws Exception {
+    SnapshotRoot root = new SnapshotRoot(new FakeFlushDB(CACHED_DB));
+    byte[] limitKey = new byte[128];
+    byte[] oversizedKey = new byte[129];
+
+    assertNull(root.get(limitKey));
+    assertNotNull(peek(root, limitKey));
+    assertNull(root.get(oversizedKey));
+    assertNull(peek(root, oversizedKey));
+  }
+
+  @Test
+  public void oversizedKeyReadsDatabase() throws Exception {
+    FakeFlushDB db = new FakeFlushDB(CACHED_DB);
+    SnapshotRoot root = new SnapshotRoot(db);
+    byte[] oversizedKey = new byte[129];
+
+    db.seed(oversizedKey, OLD);
+    assertArrayEquals(OLD, root.get(oversizedKey));
+    root.put(oversizedKey, NEW);
+    assertArrayEquals(NEW, root.get(oversizedKey));
+    db.seed(oversizedKey, OLD);
+    assertArrayEquals(OLD, root.get(oversizedKey));
+    root.remove(oversizedKey);
+    assertNull(root.get(oversizedKey));
+  }
+
   // ---- helpers ----
 
   @SuppressWarnings("unchecked")
