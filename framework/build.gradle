@@ -181,6 +181,7 @@ tasks.register('testWithRocksDb', Test) {
     include 'org/tron/core/db/DBIteratorTest.class'
     include 'org/tron/core/db/TronDatabaseTest.class'
     include 'org/tron/core/db2/ChainbaseTest.class'
+    include 'org/tron/core/db2/core/CheckpointManagerTest.class'
     exclude '**/LevelDbDataSourceImplTest.class'
 }
 

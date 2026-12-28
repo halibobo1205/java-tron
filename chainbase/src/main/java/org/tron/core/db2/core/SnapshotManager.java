@@ -3,12 +3,11 @@ package org.tron.core.db2.core;
 import com.google.common.collect.Maps;
 import com.google.common.primitives.Bytes;
 import com.google.common.primitives.Ints;
+import com.google.common.primitives.Longs;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.common.util.concurrent.MoreExecutors;
-import java.io.File;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -22,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import javax.annotation.PostConstruct;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -30,8 +30,6 @@ import org.tron.common.error.TronDBException;
 import org.tron.common.es.ExecutorServiceManager;
 import org.tron.common.exit.ExitManager;
 import org.tron.common.parameter.CommonParameter;
-import org.tron.common.utils.FileUtil;
-import org.tron.common.utils.StorageUtils;
 import org.tron.core.db.RevokingDatabase;
 import org.tron.core.db.TronDatabase;
 import org.tron.core.db2.ISession;
@@ -42,7 +40,6 @@ import org.tron.core.db2.common.Value;
 import org.tron.core.db2.common.WrappedByteArray;
 import org.tron.core.exception.RevokingStoreIllegalStateException;
 import org.tron.core.exception.TronError;
-import org.tron.core.store.CheckPointV2Store;
 import org.tron.core.store.CheckTmpStore;
 
 @Slf4j(topic = "DB")
@@ -50,8 +47,6 @@ public class SnapshotManager implements RevokingDatabase {
 
   public static final int DEFAULT_MIN_FLUSH_COUNT = 1;
   private static final int DEFAULT_STACK_MAX_SIZE = 256;
-  private static final long ONE_MINUTE_MILLS = 60*1000L;
-  private static final String CHECKPOINT_V2_DIR = "checkpoint";
   @Getter
   private List<Chainbase> dbs = new ArrayList<>();
   @Getter
@@ -85,6 +80,9 @@ public class SnapshotManager implements RevokingDatabase {
 
   private int checkpointVersion = 1;   // default v1
 
+  @Getter(AccessLevel.PACKAGE)
+  private final CheckpointManager checkpointManager = new CheckpointManager();
+
   public SnapshotManager(String checkpointPath) {
   }
 
@@ -97,7 +95,7 @@ public class SnapshotManager implements RevokingDatabase {
       pruneCheckpointThread.scheduleWithFixedDelay(() -> {
         try {
           if (!unChecked) {
-            pruneCheckpoint();
+            checkpointManager.prune();
           }
         } catch (Throwable t) {
           logger.error("Exception in prune checkpoint", t);
@@ -356,7 +354,6 @@ public class SnapshotManager implements RevokingDatabase {
   }
 
   public void createCheckpoint() {
-    TronDatabase<byte[]> checkPointStore = null;
     try {
       Map<WrappedByteArray, WrappedByteArray> batch = new HashMap<>();
       for (Chainbase db : dbs) {
@@ -385,41 +382,21 @@ public class SnapshotManager implements RevokingDatabase {
           }
         }
       }
+      Map<byte[], byte[]> rows = batch.entrySet().stream()
+          .map(e -> Maps.immutableEntry(e.getKey().getBytes(), e.getValue().getBytes()))
+          .collect(HashMap::new, (m, k) -> m.put(k.getKey(), k.getValue()), HashMap::putAll);
       if (isV2Open()) {
-        String dbName = String.valueOf(System.currentTimeMillis());
-        checkPointStore = getCheckpointDB(dbName);
+        checkpointManager.create(rows);
       } else {
-        checkPointStore = checkTmpStore;
+        checkTmpStore.updateByBatch(rows);
       }
-
-      checkPointStore.updateByBatch(batch.entrySet().stream()
-              .map(e -> Maps.immutableEntry(e.getKey().getBytes(), e.getValue().getBytes()))
-              .collect(HashMap::new, (m, k) -> m.put(k.getKey(), k.getValue()), HashMap::putAll));
-
     } catch (Exception e) {
       throw new TronDBException(e);
-    } finally {
-      if (isV2Open() && checkPointStore != null) {
-        checkPointStore.close();
-      }
     }
-  }
-
-  private TronDatabase<byte[]> getCheckpointDB(String dbName) {
-    return new CheckPointV2Store(CHECKPOINT_V2_DIR+"/"+dbName);
   }
 
   public List<String> getCheckpointList() {
-    String dbPath = Paths.get(StorageUtils.getOutputDirectoryByDbName(CHECKPOINT_V2_DIR),
-        CommonParameter.getInstance().getStorage().getDbDirectory()).toString();
-    File file = new File(Paths.get(dbPath, CHECKPOINT_V2_DIR).toString());
-    if (file.exists() && file.isDirectory()) {
-      String[] subDirs = file.list();
-      if (subDirs != null) {
-        return Arrays.stream(subDirs).sorted().collect(Collectors.toList());
-      }
-    }
-    return null;
+    return checkpointManager.list();
   }
 
   private void deleteCheckpoint() {
@@ -437,33 +414,6 @@ public class SnapshotManager implements RevokingDatabase {
       }
     } catch (Exception e) {
       throw new TronDBException(e);
-    }
-  }
-
-  private void pruneCheckpoint() {
-    if (unChecked) {
-      return;
-    }
-    List<String> cpList = getCheckpointList();
-    if (cpList == null) {
-      return;
-    }
-    if (cpList.size() < 3) {
-      return;
-    }
-    long latestTimestamp = Long.parseLong(cpList.get(cpList.size()-1));
-    for (String cp: cpList.subList(0, cpList.size()-3)) {
-      long timestamp = Long.parseLong(cp);
-      if (latestTimestamp - timestamp <= ONE_MINUTE_MILLS*2) {
-        break;
-      }
-      String checkpointPath = Paths.get(StorageUtils.getOutputDirectoryByDbName(CHECKPOINT_V2_DIR),
-          CommonParameter.getInstance().getStorage().getDbDirectory(), CHECKPOINT_V2_DIR).toString();
-      if (!FileUtil.recursiveDelete(Paths.get(checkpointPath, cp).toString())) {
-        logger.error("checkpoint prune failed, timestamp: {}", timestamp);
-        return;
-      }
-      logger.debug("checkpoint prune success, timestamp: {}", timestamp);
     }
   }
 
@@ -498,26 +448,33 @@ public class SnapshotManager implements RevokingDatabase {
   private void checkV2() {
     logger.info("checkpoint version: {}", CommonParameter.getInstance().getStorage().getCheckpointVersion());
     logger.info("checkpoint sync: {}", CommonParameter.getInstance().getStorage().isCheckpointSync());
-    List<String> cpList = getCheckpointList();
-    if (cpList == null || cpList.size() == 0) {
+    List<String> cpList = checkpointManager.load(getMainHeight());
+    if (cpList.isEmpty()) {
       logger.info("checkpoint size is 0, using v1 recover");
       checkV1();
       deleteCheckpoint();
+      checkpointManager.start(cpList);
       return;
     }
 
-    long latestTimestamp = Long.parseLong(cpList.get(cpList.size()-1));
     for (String cp: cpList) {
-      long timestamp = Long.parseLong(cp);
-      if (latestTimestamp - timestamp > ONE_MINUTE_MILLS*2) {
-        continue;
-      }
-      TronDatabase<byte[]> checkPointV2Store = getCheckpointDB(cp);
+      TronDatabase<byte[]> checkPointV2Store = checkpointManager.open(cp);
       recover(checkPointV2Store);
       checkPointV2Store.close();
     }
+    checkpointManager.start(cpList);
     logger.info("checkpoint v2 recover success");
     unChecked = false;
+  }
+
+  private long getMainHeight() {
+    return dbs.stream()
+        .filter(db -> "properties".equals(db.getDbName()))
+        .map(db -> db.getUnchecked(CheckpointManager.HEIGHT_KEY))
+        .filter(Objects::nonNull)
+        .mapToLong(Longs::fromByteArray)
+        .findFirst()
+        .orElse(0);
   }
 
   private void recover(TronDatabase<byte[]> tronDatabase) {
@@ -554,7 +511,7 @@ public class SnapshotManager implements RevokingDatabase {
     return checkpointVersion == 2;
   }
 
-  private byte[] simpleEncode(String s) {
+  static byte[] simpleEncode(String s) {
     byte[] bytes = s.getBytes();
     byte[] length = Ints.toByteArray(bytes.length);
     byte[] r = new byte[4 + bytes.length];

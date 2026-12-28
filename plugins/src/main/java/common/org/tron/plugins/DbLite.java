@@ -4,7 +4,6 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import com.google.common.primitives.Bytes;
-import com.google.common.primitives.Ints;
 import com.google.common.primitives.Longs;
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -13,7 +12,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Optional;
@@ -27,6 +28,7 @@ import org.rocksdb.RocksDBException;
 import org.tron.plugins.utils.ByteArray;
 import org.tron.plugins.utils.DBUtils;
 import org.tron.plugins.utils.FileUtils;
+import org.tron.plugins.utils.db.CheckpointV2;
 import org.tron.plugins.utils.db.DBInterface;
 import org.tron.plugins.utils.db.DBIterator;
 import org.tron.plugins.utils.db.DbTool;
@@ -134,6 +136,7 @@ public class DbLite implements Callable<Integer> {
       order = 6)
   private boolean help;
 
+  private final Map<String, List<String>> checkpoints = new HashMap<>();
 
   @Override
   public Integer call() {
@@ -164,6 +167,7 @@ public class DbLite implements Callable<Integer> {
       spec.commandLine().usage(System.out);
       return 1;
     } finally {
+      checkpoints.clear();
       DbTool.close();
     }
   }
@@ -436,7 +440,7 @@ public class DbLite implements Callable<Integer> {
   }
 
   private Long getLatestBlockHeaderNumFromCP(DBInterface db, byte[] key) {
-    byte[] value = db.get(Bytes.concat(simpleEncode(PROPERTIES_DB_NAME), key));
+    byte[] value = db.get(Bytes.concat(DBUtils.simpleEncode(PROPERTIES_DB_NAME), key));
     if (value != null && value.length > 1) {
       return ByteArray.toLong(Arrays.copyOfRange(value, 1, value.length));
     }
@@ -507,15 +511,6 @@ public class DbLite implements Callable<Integer> {
     // so should close this db and reopen it.
     DbTool.closeDB(parentDir, BLOCK_INDEX_DB_NAME);
     return result;
-  }
-
-  private static byte[] simpleEncode(String s) {
-    byte[] bytes = s.getBytes();
-    byte[] length = Ints.toByteArray(bytes.length);
-    byte[] r = new byte[4 + bytes.length];
-    System.arraycopy(length, 0, r, 0, 4);
-    System.arraycopy(bytes, 0, r, 4, bytes.length);
-    return r;
   }
 
   private BlockNumInfo checkAndGetBlockNumInfo(String historyDir, String liteDir)
@@ -654,7 +649,8 @@ public class DbLite implements Callable<Integer> {
     DBInterface sourceDb = DbTool.getDB(sourceDir, dbName);
     DBInterface checkpointDb = getCheckpointDb(sourceDir);
     // get data from tmp first.
-    byte[] valueFromTmp = checkpointDb.get(Bytes.concat(simpleEncode(dbName), key));
+    byte[] valueFromTmp = checkpointDb.get(
+        Bytes.concat(DBUtils.simpleEncode(dbName), key));
     byte[] value;
     if (isEmptyBytes(valueFromTmp)) {
       value = sourceDb.get(key);
@@ -754,13 +750,14 @@ public class DbLite implements Callable<Integer> {
     RECENT_BLKS = 65536;
   }
 
-  private List<String> getCheckpointV2List(String sourceDir) {
-    File file = new File(Paths.get(sourceDir, DBUtils.CHECKPOINT_DB_V2).toString());
-    if (file.exists() && file.isDirectory() && file.list() != null) {
-      return Arrays.stream(Objects.requireNonNull(file.list())).sorted()
-          .collect(Collectors.toList());
+  private List<String> getCheckpointV2List(String sourceDir)
+      throws IOException, RocksDBException {
+    List<String> names = checkpoints.get(sourceDir);
+    if (names == null) {
+      names = CheckpointV2.listByHeight(sourceDir);
+      checkpoints.put(sourceDir, names);
     }
-    return Lists.newArrayList();
+    return names;
   }
 
   static class BlockNumInfo {

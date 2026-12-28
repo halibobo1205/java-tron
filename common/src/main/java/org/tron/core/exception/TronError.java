@@ -40,6 +40,7 @@ public class TronError extends Error {
   public enum ErrCode {
     WITNESS_KEYSTORE_LOAD(-1),
     CHECKPOINT_VERSION(-1),
+    CHECKPOINT_RECOVER(1),
     LEVELDB_INIT(1),
     ROCKSDB_INIT(1),
     DB_FLUSH(1),

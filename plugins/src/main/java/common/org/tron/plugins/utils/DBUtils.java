@@ -131,6 +131,15 @@ public class DBUtils {
     return options;
   }
 
+  public static byte[] simpleEncode(String s) {
+    byte[] bytes = s.getBytes();
+    byte[] length = Ints.toByteArray(bytes.length);
+    byte[] r = new byte[4 + bytes.length];
+    System.arraycopy(length, 0, r, 0, 4);
+    System.arraycopy(bytes, 0, r, 4, bytes.length);
+    return r;
+  }
+
   public static String simpleDecode(byte[] bytes) {
     byte[] lengthBytes = Arrays.copyOf(bytes, 4);
     int length = Ints.fromByteArray(lengthBytes);
