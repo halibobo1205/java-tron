@@ -62,6 +62,7 @@ public class CheckpointV2Test extends BaseMethodTest {
           System.currentTimeMillis(), ByteString.EMPTY);
       try (ISession tmpSession = revokingDatabase.buildSession()) {
         dbMap.get("block").put(Longs.toByteArray(i), blockCapsule.getData());
+        chainBaseManager.getDynamicPropertiesStore().saveLatestBlockHeaderNumber(i);
         tmpSession.commit();
       }
     }
