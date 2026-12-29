@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -285,10 +286,12 @@ public class Chainbase implements IRevokingDB {
 
     Set<byte[]> result = new HashSet<>();
     Snapshot snapshot = head;
+    SnapshotImpl oldestLayer = null;
     long tmp = limit;
     for (; tmp > 0 && snapshot.getPrevious() != null; snapshot = snapshot.getPrevious()) {
       if (!((SnapshotImpl) snapshot).db.isEmpty()) {
         --tmp;
+        oldestLayer = (SnapshotImpl) snapshot;
         Streams.stream(((SnapshotImpl) snapshot).db)
             .map(Map.Entry::getValue)
             .map(Value::getBytes)
@@ -297,14 +300,34 @@ public class Chainbase implements IRevokingDB {
     }
 
     if (snapshot.getPrevious() == null && tmp != 0) {
-      if (((SnapshotRoot) head.getRoot()).db.getClass() == LevelDB.class) {
-        result.addAll(((LevelDB) ((SnapshotRoot) snapshot).db).getDb().getlatestValues(tmp));
-      } else if (((SnapshotRoot) head.getRoot()).db.getClass() == RocksDB.class) {
-        result.addAll(((RocksDB) ((SnapshotRoot) snapshot).db).getDb().getlatestValues(tmp));
+      SnapshotRoot root = (SnapshotRoot) snapshot;
+      Set<byte[]> rootValues = latestRootValues(root, tmp);
+      if (oldestLayer == null || !holdsKeyOf(root, oldestLayer)) {
+        result.addAll(rootValues);
+      } else {
+        Set<WrappedByteArray> seen = result.stream().filter(Objects::nonNull)
+            .map(WrappedByteArray::of).collect(Collectors.toSet());
+        latestRootValues(root, limit).stream()
+            .filter(value -> seen.add(WrappedByteArray.of(value)))
+            .forEach(result::add);
       }
     }
 
     return result;
+  }
+
+  private static Set<byte[]> latestRootValues(SnapshotRoot root, long limit) {
+    if (root.db.getClass() == LevelDB.class) {
+      return ((LevelDB) root.db).getDb().getlatestValues(limit);
+    } else if (root.db.getClass() == RocksDB.class) {
+      return ((RocksDB) root.db).getDb().getlatestValues(limit);
+    }
+    return Collections.emptySet();
+  }
+
+  private static boolean holdsKeyOf(SnapshotRoot root, SnapshotImpl layer) {
+    return Streams.stream(layer.db)
+        .anyMatch(entry -> root.db.get(entry.getKey().getBytes()) != null);
   }
 
   // for accout-trace
