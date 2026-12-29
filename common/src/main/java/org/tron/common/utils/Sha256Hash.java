@@ -29,10 +29,7 @@ import java.io.Serializable;
 import java.math.BigInteger;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.util.Arrays;
-import org.bouncycastle.crypto.macs.SipHash;
-import org.bouncycastle.crypto.params.KeyParameter;
 
 
 /**
@@ -45,7 +42,7 @@ public class Sha256Hash implements Serializable, Comparable<Sha256Hash> {
   public static final int LENGTH = 32; // bytes
   public static final Sha256Hash ZERO_HASH = wrap(new byte[LENGTH]);
 
-  private static final KeyParameter HASH_CODE_KEY = newHashCodeKey();
+  private static final SaltedSipHasher HASHER = new SaltedSipHasher();
   private final byte[] bytes;
 
   public Sha256Hash(long num, byte[] hash) {
@@ -243,25 +240,12 @@ public class Sha256Hash implements Serializable, Comparable<Sha256Hash> {
     return ByteArray.toHexString(bytes);
   }
 
-  private static KeyParameter newHashCodeKey() {
-    byte[] key = new byte[16];
-    new SecureRandom().nextBytes(key);
-    return new KeyParameter(key);
-  }
-
-  private static long sipHash13(KeyParameter key, byte[] data) {
-    SipHash mac = new SipHash(1, 3);
-    mac.init(key);
-    mac.update(data, 0, data.length);
-    return mac.doFinal();
-  }
-
   /**
    * Returns a process-local SipHash-1-3 hash code of all bytes with a random key.
    */
   @Override
   public int hashCode() {
-    return (int) sipHash13(HASH_CODE_KEY, bytes);
+    return HASHER.hash(bytes);
   }
 
   /**
