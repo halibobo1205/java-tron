@@ -1,12 +1,17 @@
 package org.tron.core.db;
 
 import com.google.protobuf.ByteString;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import javax.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Assert;
 import org.junit.Test;
 import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
+import org.tron.common.es.ExecutorServiceManager;
 import org.tron.common.utils.Sha256Hash;
 import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.config.args.Args;
@@ -70,6 +75,22 @@ public class BlockStoreTest extends BaseTest {
     blockStore.delete(blockId);
     BlockCapsule blockCapsule2 = blockStore.getUnchecked(blockId);
     Assert.assertNull(blockCapsule2);
+  }
+
+  @Test
+  public void testGetBlockByLatestNumWhileStoreIsLocked() throws Exception {
+    BlockCapsule blockCapsule = getBlockCapsule(3);
+    blockStore.put(blockCapsule.getBlockId().getBytes(), blockCapsule);
+
+    ExecutorService reader = ExecutorServiceManager.newSingleThreadExecutor("latest-block-reader");
+    try {
+      synchronized (blockStore.getRevokingDB()) {
+        Future<List<BlockCapsule>> latest = reader.submit(() -> blockStore.getBlockByLatestNum(1));
+        Assert.assertEquals(1, latest.get(10, TimeUnit.SECONDS).size());
+      }
+    } finally {
+      reader.shutdownNow();
+    }
   }
 
 }
