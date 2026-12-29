@@ -352,6 +352,7 @@ public class DbLite implements Callable<Integer> {
     if (!destPath.mkdirs()) {
       throw new RuntimeException(String.format("destDir: %s create failed, please check", destDir));
     }
+    DbTool.close();
     FileUtils.copyDatabases(Paths.get(sourceDir), Paths.get(destDir), dbs);
   }
 
