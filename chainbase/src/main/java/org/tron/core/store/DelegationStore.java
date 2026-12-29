@@ -10,6 +10,7 @@ import org.tron.common.utils.ByteArray;
 import org.tron.core.capsule.AccountCapsule;
 import org.tron.core.capsule.BytesCapsule;
 import org.tron.core.db.TronStoreWithRevoking;
+import org.tron.protos.Protocol.Account;
 
 import java.math.BigInteger;
 
@@ -84,7 +85,12 @@ public class DelegationStore extends TronStoreWithRevoking<BytesCapsule> {
   }
 
   public void setAccountVote(long cycle, byte[] address, AccountCapsule accountCapsule) {
-    put(buildAccountVoteKey(cycle, address), new BytesCapsule(accountCapsule.getData()));
+    put(buildAccountVoteKey(cycle, address), buildAccountVoteValue(accountCapsule));
+  }
+
+  public static BytesCapsule buildAccountVoteValue(AccountCapsule accountCapsule) {
+    return new BytesCapsule(Account.newBuilder()
+        .addAllVotes(accountCapsule.getVotesList()).build().toByteArray());
   }
 
   public AccountCapsule getAccountVote(long cycle, byte[] address) {

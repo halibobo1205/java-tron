@@ -635,7 +635,7 @@ public class RepositoryImpl implements Repository {
 
   @Override
   public void updateAccountVote(byte[] word, long cycle, AccountCapsule accountCapsule) {
-    BytesCapsule bytesCapsule = new BytesCapsule(accountCapsule.getData());
+    BytesCapsule bytesCapsule = DelegationStore.buildAccountVoteValue(accountCapsule);
     byte[] key = (cycle + "-" + Hex.toHexString(word) + "-account-vote").getBytes();
     updateDelegation(key, bytesCapsule);
   }
