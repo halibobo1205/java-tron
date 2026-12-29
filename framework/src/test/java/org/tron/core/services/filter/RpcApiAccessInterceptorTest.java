@@ -8,8 +8,10 @@ import static org.junit.Assert.assertTrue;
 
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
+import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.grpc.stub.MetadataUtils;
 import io.grpc.stub.ServerCallStreamObserver;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -126,6 +128,26 @@ public class RpcApiAccessInterceptorTest {
         () -> blockingStubFull.getBlockByNum(message));
     assertEquals(Status.Code.UNAVAILABLE, error.getStatus().getCode());
     assertEquals("this API is unavailable due to config", error.getStatus().getDescription());
+  }
+
+  @Test
+  public void testAccessDisabledOmitsRequestHeadersFromTrailers() {
+    Args.getInstance().setDisabledApiList(Collections.singletonList("getblockbynum"));
+
+    Metadata.Key<String> requestHeaderKey =
+        Metadata.Key.of("x-request-marker", Metadata.ASCII_STRING_MARSHALLER);
+    Metadata requestHeaders = new Metadata();
+    requestHeaders.put(requestHeaderKey, "marker");
+    WalletGrpc.WalletBlockingStub stubWithRequestHeader = blockingStubFull.withInterceptors(
+        MetadataUtils.newAttachHeadersInterceptor(requestHeaders));
+
+    final NumberMessage message = NumberMessage.newBuilder().setNum(0).build();
+    StatusRuntimeException error = assertThrows(StatusRuntimeException.class,
+        () -> stubWithRequestHeader.getBlockByNum(message));
+    assertEquals(Status.Code.UNAVAILABLE, error.getStatus().getCode());
+    Metadata trailers = error.getTrailers();
+    assertNotNull(trailers);
+    assertFalse(trailers.containsKey(requestHeaderKey));
   }
 
   @Test
