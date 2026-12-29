@@ -83,7 +83,7 @@ public class JsonRpcServlet extends RateLimiterServlet {
         new Class[] {TronJsonRpc.class},
         true);
 
-    JsonRpcServer server = new JsonRpcServer(compositeService);
+    JsonRpcServer server = new JsonRpcServer(MAPPER, compositeService);
     server.setErrorResolver(JsonRpcErrorResolver.INSTANCE);
 
     server.setShouldLogInvocationErrors(false);
