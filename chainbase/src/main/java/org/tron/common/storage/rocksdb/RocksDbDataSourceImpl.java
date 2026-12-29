@@ -31,6 +31,7 @@ import org.rocksdb.Status;
 import org.rocksdb.WriteBatch;
 import org.rocksdb.WriteOptions;
 import org.tron.common.error.TronDBException;
+import org.tron.common.parameter.CommonParameter;
 import org.tron.common.setting.RocksDbSettings;
 import org.tron.common.storage.WriteOptionsWrapper;
 import org.tron.common.storage.metric.DbStat;
@@ -53,6 +54,7 @@ public class RocksDbDataSourceImpl extends DbStat implements DbSourceInter<byte[
   private String parentPath;
   private ReadWriteLock resetDbLock = new ReentrantReadWriteLock();
   private Options options;
+  private WriteOptions writeOptions;
 
   public RocksDbDataSourceImpl(String parentPath, String name) {
     this.dataBaseName = name;
@@ -83,6 +85,7 @@ public class RocksDbDataSourceImpl extends DbStat implements DbSourceInter<byte[
         this.options.close();
       }
       database.close();
+      writeOptions.close();
       alive = false;
     } catch (Exception e) {
       logger.error("Failed to find the dbStore file on the closeDB: {}.", dataBaseName, e);
@@ -214,6 +217,8 @@ public class RocksDbDataSourceImpl extends DbStat implements DbSourceInter<byte[
           throw new TronError(e, TronError.ErrCode.ROCKSDB_INIT);
         }
 
+        writeOptions = new WriteOptions()
+            .setSync(CommonParameter.getInstance().getStorage().isDbSync());
         alive = true;
       } catch (IOException ioe) {
         throw new RuntimeException(
@@ -233,7 +238,7 @@ public class RocksDbDataSourceImpl extends DbStat implements DbSourceInter<byte[
       throwIfNotAlive();
       checkArgNotNull(key, "key");
       checkArgNotNull(value, "value");
-      database.put(key, value);
+      database.put(writeOptions, key, value);
     } catch (RocksDBException e) {
       throw new RuntimeException(dataBaseName, e);
     } finally {
@@ -261,7 +266,7 @@ public class RocksDbDataSourceImpl extends DbStat implements DbSourceInter<byte[
     try {
       throwIfNotAlive();
       checkArgNotNull(key, "key");
-      database.delete(key);
+      database.delete(writeOptions, key);
     } catch (RocksDBException e) {
       throw new RuntimeException(dataBaseName, e);
     } finally {
@@ -321,8 +326,11 @@ public class RocksDbDataSourceImpl extends DbStat implements DbSourceInter<byte[
 
   @Override
   public void updateByBatch(Map<byte[], byte[]> rows) {
-    try (WriteOptions writeOptions = new WriteOptions()) {
+    resetDbLock.readLock().lock();
+    try {
       this.updateByBatch(rows, writeOptions);
+    } finally {
+      resetDbLock.readLock().unlock();
     }
   }
 

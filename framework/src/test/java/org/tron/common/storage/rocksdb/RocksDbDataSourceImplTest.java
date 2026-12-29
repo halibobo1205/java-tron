@@ -9,6 +9,9 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.BeforeClass;
@@ -24,6 +27,7 @@ import org.tron.common.utils.FileUtil;
 import org.tron.common.utils.PropUtil;
 import org.tron.common.utils.StorageUtils;
 import org.tron.core.config.args.Args;
+import org.tron.core.config.args.Storage;
 import org.tron.core.exception.TronError;
 
 /**
@@ -34,6 +38,9 @@ public class RocksDbDataSourceImplTest {
 
   @ClassRule
   public static final TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+  private static final Pattern WAL_SYNCS =
+      Pattern.compile("Cumulative WAL: \\S+ writes, (\\d+) syncs");
 
   @Rule
   public final ExpectedException expectedException = ExpectedException.none();
@@ -137,6 +144,50 @@ public class RocksDbDataSourceImplTest {
     dataSource.deleteDbBakPath(path);
     Assert.assertFalse(backDB.exists());
     dataSource.closeDB();
+  }
+
+  @Test
+  public void testDbSyncEnabledSyncsEveryWrite() throws RocksDBException {
+    Storage storage = CommonParameter.getInstance().getStorage();
+    storage.setDbSync(true);
+    RocksDbDataSourceImpl dataSource = new RocksDbDataSourceImpl(
+        Args.getInstance().getOutputDirectory(), "dbSyncEnabled");
+    try {
+      dataSource.putData(key1, value1);
+      assertEquals(1, walSyncs(dataSource));
+      dataSource.deleteData(key1);
+      assertEquals(2, walSyncs(dataSource));
+      dataSource.updateByBatch(Collections.singletonMap(key1, value1));
+      assertEquals(3, walSyncs(dataSource));
+
+      dataSource.resetDb();
+      dataSource.putData(key1, value1);
+      assertEquals(1, walSyncs(dataSource));
+    } finally {
+      dataSource.closeDB();
+      storage.setDbSync(false);
+    }
+  }
+
+  @Test
+  public void testDbSyncDisabledSkipsWalSync() throws RocksDBException {
+    RocksDbDataSourceImpl dataSource = new RocksDbDataSourceImpl(
+        Args.getInstance().getOutputDirectory(), "dbSyncDisabled");
+    try {
+      dataSource.putData(key1, value1);
+      dataSource.deleteData(key1);
+      dataSource.updateByBatch(Collections.singletonMap(key1, value1));
+      assertEquals(0, walSyncs(dataSource));
+    } finally {
+      dataSource.closeDB();
+    }
+  }
+
+  private long walSyncs(RocksDbDataSourceImpl dataSource) throws RocksDBException {
+    String dbStats = dataSource.getDatabase().getProperty("rocksdb.dbstats");
+    Matcher matcher = WAL_SYNCS.matcher(dbStats);
+    Assert.assertTrue(dbStats, matcher.find());
+    return Long.parseLong(matcher.group(1));
   }
 
   private void makeExceptionDb(String dbName) {
