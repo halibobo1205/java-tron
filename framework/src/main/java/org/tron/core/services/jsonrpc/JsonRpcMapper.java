@@ -15,6 +15,9 @@ public final class JsonRpcMapper {
 
   public static ObjectMapper create() {
     JsonFactory factory = JsonFactory.builder()
+        // Parse each field name as an independent String instead of caching it in the
+        // factory's shared symbol table.
+        .disable(JsonFactory.Feature.CANONICALIZE_FIELD_NAMES)
         .streamReadConstraints(StreamReadConstraints.builder()
             .maxNestingDepth(Constant.MAX_NESTING_DEPTH)
             .maxTokenCount(Constant.MAX_TOKEN_COUNT)
