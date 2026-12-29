@@ -169,8 +169,12 @@ public class Args extends CommonParameter {
     List<ParameterDescription> assignedParameters = arguments.getAssignedParameters();
 
     // Resolve config file path
-    configFilePath = StringUtils.isNoneBlank(cmd.shellConfFileName)
-        ? cmd.shellConfFileName : confFileName;
+    boolean confFileAssigned = StringUtils.isNoneBlank(cmd.shellConfFileName);
+    configFilePath = confFileAssigned ? cmd.shellConfFileName : confFileName;
+    if (confFileAssigned && !new File(configFilePath).isFile()) {
+      throw new TronError("Config file not found: " + configFilePath,
+          TronError.ErrCode.PARAMETER_INIT);
+    }
     Config config = Configuration.getByFileName(configFilePath);
 
     // 2. Config overrides defaults (event config bean is read here but not yet applied)

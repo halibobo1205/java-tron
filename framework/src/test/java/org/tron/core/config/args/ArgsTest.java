@@ -104,6 +104,20 @@ public class ArgsTest {
             TestConstants.TEST_CONF));
 
     Assert.assertEquals(TronError.ErrCode.PARAMETER_INIT, exception.getErrCode());
+    Assert.assertTrue(exception.getMessage().contains("--keystore-factory"));
+  }
+
+  @Test
+  public void testAssignedConfigFileDoesNotFallBackToBundledConfig() {
+    Assert.assertNotNull(getClass().getClassLoader().getResource(TestConstants.SHIELD_CONF));
+    String directory = System.getProperty("user.dir");
+    for (String notFile : new String[] {TestConstants.SHIELD_CONF, directory}) {
+      TronError exception = Assert.assertThrows(TronError.class,
+          () -> Args.setParam(new String[] {"-c", notFile}, TestConstants.TEST_CONF));
+
+      Assert.assertEquals(TronError.ErrCode.PARAMETER_INIT, exception.getErrCode());
+      Assert.assertTrue(exception.getMessage().contains(notFile));
+    }
   }
 
   @Test
