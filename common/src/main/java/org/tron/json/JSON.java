@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.cfg.JsonNodeFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.tron.core.Constant;
@@ -52,6 +53,8 @@ public final class JSON {
         // Fastjson Feature.UseBigDecimal (default ON)
         // https://github.com/alibaba/fastjson/wiki/deserialize_disable_bigdecimal_cn
         .configure(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS, true)
+        // Keep BigDecimal values exact: do not drop trailing zeros when building DecimalNode.
+        .configure(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES, false)
         // Fastjson Feature.IgnoreNotMatch (default ON) — unknown fields silently ignored
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
         // Fastjson 1.x rejects non-comment tokens after the root value
