@@ -26,7 +26,7 @@ public class RpcApiAccessInterceptor implements ServerInterceptor {
     try {
       if (isDisabled(endpoint)) {
         call.close(Status.UNAVAILABLE
-            .withDescription("this API is unavailable due to config"), headers);
+            .withDescription("this API is unavailable due to config"), new Metadata());
         return new ServerCall.Listener<ReqT>() {};
 
       } else {
